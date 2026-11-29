@@ -29,6 +29,9 @@
 #include <FL/fl_utf8.h>
 #include <FL/platform.H>
 
+#include "Fl_Screen_Driver.H"
+#include <emscripten/emscripten.h>
+
 #include <cstdio>
 
 
@@ -345,19 +348,6 @@ int Fl_WebGPU_Window::handle(int event) {
   return Fl_Window::handle(event);
 }
 
-/** The number of pixels per FLTK unit of length for the window.
-    This method dynamically adjusts its value when the GUI is rescaled or when the window
-    is moved to/from displays of distinct resolutions. This method is useful, e.g., to convert,
-    in a window's handle() method, the FLTK units returned by Fl::event_x() and
-    Fl::event_y() to the pixel units used by the WebGPU source code.
-    \version 1.3.4
-*/
-float Fl_WebGPU_Window::pixels_per_unit() {
-  if (!pWebGPUWindowDriver) return 1.0;
-  return pWebGPUWindowDriver->pixels_per_unit();
-}
-
-
 /**
    \cond DriverDev
    \addtogroup DriverDeveloper
@@ -435,6 +425,11 @@ void Fl_WebGPU_Window::init_webgpu() {
 
   pWebGPUWindowDriver->prepare();
   context_valid(1);
+
+  fprintf(stderr, "dpr=%f screen=%f window=%f\n",
+          EM_ASM_DOUBLE({ return window.devicePixelRatio; }),
+          Fl::screen_driver()->scale(0),
+          pixels_per_unit());
 }
 
 

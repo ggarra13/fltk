@@ -224,7 +224,6 @@ public:
   Fl_WebGPU_Window* as_wgpu_window() override { return this; }
   Fl_WebGPU_Window const* as_wgpu_window() const override { return this; }
 
-  float pixels_per_unit();
   /** Gives the window width in WebGPU pixels.
    When an Fl_WebGPU_Window is mapped to a HighDPI display, the value given by Fl_WebGPU_Window::w()
    which is expressed in FLTK units, may differ from the window width in pixels.
