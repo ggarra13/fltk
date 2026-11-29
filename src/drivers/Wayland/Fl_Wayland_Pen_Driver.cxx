@@ -434,6 +434,62 @@ static int pen_send_all(TabletTool *tool, int event, State trigger) {
   return 1;
 }
 
+/*
+ Bits of State that belong to the barrel buttons.
+ */
+static inline State tablet_button_bits(State s) {
+  return s & (State::BUTTON0|State::BUTTON1|State::BUTTON2|State::BUTTON3);
+}
+
+/*
+ Terminate a stroke that the normal frame path cannot close.
+
+ Compositors do not always send `up` before `proximity_out`, and a frame
+ that carries `up` can be dropped by one of the early returns in
+ tool_cb_frame().  Without this, Fl::Pen::e.state keeps TIP_DOWN/ERASER_DOWN
+ and the widget never sees Pen::LIFT.  Because applications read the global
+ Fl::Pen::event_state(), the stale value then leaks into later *mouse*
+ interaction.
+
+ - Forces tool->ev.state to the hover state (barrel buttons are kept).
+ - Zeroes the pressure.
+ - If `send_lift` is true, delivers Pen::LIFT to the widget that holds the
+   pen grab (pushed_).
+ - Always releases the FLTK pen grab.
+ */
+static void tablet_end_stroke(TabletTool *tool, bool send_lift) {
+  const State hover = (tool->type == ZWP_TABLET_TOOL_V2_TYPE_ERASER)
+    ? State::ERASER_HOVERS : State::TIP_HOVERS;
+  tool->ev.state    = hover | tablet_button_bits(tool->ev.state);
+  tool->ev.pressure = 0.0;
+
+  Fl_Widget *w = (pushed_ && pushed_->widget()) ? pushed_->widget() : nullptr;
+  if (send_lift && w) {
+    bool copied = false;
+    pen_send(tool, w, Fl::Pen::LIFT, hover, copied);
+  }
+  if (pushed_) {
+    if (!w || Fl::pushed() == w) Fl::pushed(nullptr);
+    pushed_ = nullptr;
+  }
+}
+
+/*
+ Release every barrel button still marked as held, telling the subscribers.
+ Used when the pen leaves proximity: the compositor will not report the
+ releases any more, so a stuck button (e.g. BUTTON0) would otherwise
+ survive into the next proximity_in.
+ */
+static void tablet_release_buttons(TabletTool *tool) {
+  for (State bit : kButtonBits) {
+    if ((uint32_t)(tool->ev.state) & (uint32_t)bit) {
+      tool->ev.state =
+        static_cast<State>((int)tool->ev.state & ~((int)bit));
+      pen_send_all(tool, Fl::Pen::BUTTON_RELEASE, bit);
+    }
+  }
+}
+
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Coordinate conversion (Wayland-specific)
@@ -656,10 +712,12 @@ static void tool_cb_proximity_in(void *data, struct zwp_tablet_tool_v2 *,
   tool->in_proximity       = true;
   tool->frame_proximity_in = true;
   // Set hover state immediately so ev.state is valid even without a tip-down.
-  State btn_bits = tool->ev.state &
-    (State::BUTTON0|State::BUTTON1|State::BUTTON2|State::BUTTON3);
+  // Barrel buttons and pressure from a previous proximity are stale: the
+  // compositor reports button/pressure changes only while in proximity, so
+  // whatever was pending when the tool left can never be released.
   tool->ev.state = (tool->type == ZWP_TABLET_TOOL_V2_TYPE_ERASER
-    ? State::ERASER_HOVERS : State::TIP_HOVERS) | btn_bits;
+    ? State::ERASER_HOVERS : State::TIP_HOVERS);
+  tool->ev.pressure = 0.0;
 
   if (!tool->focus_win)
   {
@@ -736,6 +794,8 @@ static void tool_cb_up(void *data, struct zwp_tablet_tool_v2 *) {
     (State::BUTTON0|State::BUTTON1|State::BUTTON2|State::BUTTON3);
   tool->ev.state = (tool->type == ZWP_TABLET_TOOL_V2_TYPE_ERASER
     ? State::ERASER_HOVERS : State::TIP_HOVERS) | btn_bits;
+  // A lifted tip has no pressure; do not rely on the compositor sending 0.
+  tool->ev.pressure = 0.0;
   tool->frame_up = true;
 }
 
@@ -1011,6 +1071,13 @@ static void tool_cb_frame(void *data, struct zwp_tablet_tool_v2 *,
 
   // ── 1. Proximity-out ──────────────────────────────────────────────────────
   if (fr.prox_out) {
+    // Close any stroke still open (up may be in this very frame, or never
+    // sent), so subscribers get Pen::LIFT and e.state is no longer *_DOWN
+    // when OUT_OF_RANGE copies it into Fl::Pen::e.
+    const bool was_down = fr.up ||
+      ((tool->ev.state & State::ANY_DOWN) != (State)0);
+    tablet_end_stroke(tool, was_down);
+    tablet_release_buttons(tool);
     pen_send_all(tool, Fl::Pen::OUT_OF_RANGE, (State)0);
     // Clean up below_pen_ if this tool owns it.
     if (below_pen_ && below_pen_->widget()) {
@@ -1050,6 +1117,11 @@ static void tool_cb_frame(void *data, struct zwp_tablet_tool_v2 *,
   // No subscribers or no focus window → nothing more to do.
   // Check if over decoration and if so, do an action if needed.
   if (!tool->focus_win || subscriber_list_.empty()) {
+
+      // A pending tip-up must still end the stroke, or the pen grab and
+      // *_DOWN state would outlive the contact.
+      if (fr.up)
+          tablet_end_stroke(tool, true);
 
       // ── frame down on decoration ───────────────────────────────────────
       if (tool->focus_frame && fr.down) {
@@ -1109,6 +1181,8 @@ static void tool_cb_frame(void *data, struct zwp_tablet_tool_v2 *,
   // Safe-guard
   if (!eventWindow)
   {
+    if (fr.up)
+      tablet_end_stroke(tool, true);
     tool->prev_state = tool->ev.state;
     return;
   }
@@ -1117,11 +1191,10 @@ static void tool_cb_frame(void *data, struct zwp_tablet_tool_v2 *,
 
   if (!is_menu_window) {
       // ── 3. Modal / grab guards ──────────────────────────────────────────
-      if (Fl::grab() && Fl::grab() != eventWindow) {
-          tool->prev_state = tool->ev.state;
-          return;
-      }
-      if (Fl::modal() && Fl::modal() != eventWindow) {
+      if ((Fl::grab() && Fl::grab() != eventWindow) ||
+          (Fl::modal() && Fl::modal() != eventWindow)) {
+          if (fr.up)
+              tablet_end_stroke(tool, true);
           tool->prev_state = tool->ev.state;
           return;
       }
