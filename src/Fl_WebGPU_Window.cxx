@@ -425,13 +425,7 @@ void Fl_WebGPU_Window::init_webgpu() {
 
   pWebGPUWindowDriver->prepare();
   context_valid(1);
-
-  fprintf(stderr, "dpr=%f screen=%f window=%f\n",
-          EM_ASM_DOUBLE({ return window.devicePixelRatio; }),
-          Fl::screen_driver()->scale(0),
-          pixels_per_unit());
 }
-
 
 Fl_WebGPU_Window_Driver *Fl_WebGPU_Window::create_driver() {
   return Fl_WebGPU_Window_Driver::newWebGPUWindowDriver(this);
