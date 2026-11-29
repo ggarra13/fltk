@@ -207,6 +207,8 @@ public:
   int swap_interval() const;
   void ortho();
 
+  inline Fl_WebGPU_Context* webgpu_context() { return &ctx; }
+
   /**
    * Virtual function called to prepare the drawing resources like vertex buffers,
    * pipelines, etc.
