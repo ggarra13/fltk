@@ -604,9 +604,10 @@ static void tool_cb_removed(void *data, struct zwp_tablet_tool_v2 *wl_tool) {
 #if HAVE_CURSOR_SHAPE
   if (tool->shape_device) wp_cursor_shape_device_v1_destroy(tool->shape_device);
 #endif
-  if (tool->cursor_surface) wl_surface_destroy(tool->cursor_surface);
   wl_list_remove(&tool->link);
   zwp_tablet_tool_v2_destroy(wl_tool);
+  // Destroy the cursor surface only after the tool that may still use it.
+  if (tool->cursor_surface) wl_surface_destroy(tool->cursor_surface);
   delete tool;
 }
 
@@ -708,6 +709,14 @@ static void tool_cb_proximity_in(void *data, struct zwp_tablet_tool_v2 *,
                                   struct zwp_tablet_v2 * /*tablet*/,
                                   struct wl_surface *surface) {
   TabletTool *tool = static_cast<TabletTool *>(data);
+  if (!surface) {
+    // The surface was destroyed while this event was in flight.
+    tool->in_proximity  = false;
+    tool->focus_surface = nullptr;
+    tool->focus_frame   = nullptr;
+    tool->focus_win     = nullptr;
+    return;
+  }
   tool->proximity_serial   = serial;
   tool->focus_surface      = surface;
   tool->focus_frame        = nullptr;
@@ -729,7 +738,7 @@ static void tool_cb_proximity_in(void *data, struct zwp_tablet_tool_v2 *,
 
     auto drvr = (Fl_Wayland_Screen_Driver*)Fl::screen_driver();
     auto seat = drvr->seat;
-    static bool using_GTK = seat->gtk_shell &&
+    static bool using_GTK = seat && seat->gtk_shell &&
                             (gtk_shell1_get_version(seat->gtk_shell) >= GTK_SURFACE1_TITLEBAR_GESTURE_SINCE_VERSION);
     // check whether surface is the headerbar of a GTK-decorated window
     if (using_GTK)
@@ -737,7 +746,8 @@ static void tool_cb_proximity_in(void *data, struct zwp_tablet_tool_v2 *,
         Fl_X *xp = Fl_X::first;
         while (xp && using_GTK) { // all mapped windows
             struct wld_window *xid = (struct wld_window*)xp->xid;
-            if (xid->kind == Fl_Wayland_Window_Driver::DECORATED &&
+            if (xid && xid->frame &&
+                xid->kind == Fl_Wayland_Window_Driver::DECORATED &&
                 fl_is_surface_from_GTK_titlebar(surface, xid->frame,
                                                 &using_GTK)) {
                 gtk_shell_surface = surface;
@@ -757,7 +767,8 @@ static void tool_cb_proximity_in(void *data, struct zwp_tablet_tool_v2 *,
         Fl_X *xp = Fl_X::first;
         while (xp && using_CAIRO) { // all mapped windows
             struct wld_window *xid = (struct wld_window*)xp->xid;
-            if (xid->kind == Fl_Wayland_Window_Driver::DECORATED &&
+            if (xid && xid->frame &&
+                xid->kind == Fl_Wayland_Window_Driver::DECORATED &&
                 fl_is_surface_from_cairo_titlebar(surface, xid->frame,
                                                   &using_CAIRO)) {
                 tool->focus_frame = xid->frame;
@@ -899,11 +910,20 @@ static int handle_titlebar_events(Fl_Window* win, TabletTool* tool,
                                   double kMinimizeBtn)
 {
     int out = 0;
-    libdecor_frame_ref(tool->focus_frame);
+    // Work on local copies: libdecor_frame_close() can run application code
+    // (and, for SSD frames, do so synchronously) which may end up in
+    // fl_wayland_tablet_frame_destroyed()/fl_wayland_tablet_cleanup() and
+    // clear tool->focus_frame or even free `tool`.  Never read `tool` after
+    // the close request.
+    struct libdecor_frame *frame = tool->focus_frame;
+    if (!frame) return 0;
+    const uint32_t serial     = tool->serial;
+    const bool     dbl_click  = (tool->decor_clicks == 1);
+    libdecor_frame_ref(frame);
     if (x_from_right < kCloseBtn) {
         // Close button
         //win->hide(); <-- do not use this.  Crashes on Vulkan
-        libdecor_frame_close(tool->focus_frame);
+        libdecor_frame_close(frame);
         out = 1;
     } else if (x_from_right < kMaximizeBtn) {
         // Maximize / restore
@@ -916,7 +936,7 @@ static int handle_titlebar_events(Fl_Window* win, TabletTool* tool,
         // Minimize (works)
         win->iconize();
         out = 1;
-    } else if (tool->decor_clicks == 1 && win->resizable()) {
+    } else if (dbl_click && win->resizable()) {
         // Double-click on the title bar → maximize / restore
         if (win->maximize_active())
             win->un_maximize();
@@ -924,13 +944,12 @@ static int handle_titlebar_events(Fl_Window* win, TabletTool* tool,
             win->maximize();
         g_decor_click.valid = false;   // a third tap starts a new sequence
         out = 1;
-    } else if (tool->serial) {
+    } else if (serial) {
         // Title bar drag → move (works)
-        libdecor_frame_move(tool->focus_frame, g_wl_seat,
-                            tool->serial);
+        libdecor_frame_move(frame, g_wl_seat, serial);
         out = 1;
     }
-    libdecor_frame_unref(tool->focus_frame);
+    libdecor_frame_unref(frame);
     return out;
 }
 
@@ -1099,6 +1118,7 @@ static void tool_cb_frame(void *data, struct zwp_tablet_tool_v2 *,
     }
     tool->focus_surface = nullptr;
     tool->focus_win     = nullptr;
+    tool->focus_frame   = nullptr;
     tool->prev_state = tool->ev.state;
     return;
   }
@@ -1138,7 +1158,7 @@ static void tool_cb_frame(void *data, struct zwp_tablet_tool_v2 *,
           for (win = Fl::first_window(); win;
                win = Fl::next_window(win)) {
               wld_window* xid = fl_wl_xid(win);
-              if (xid->kind != Fl_Wayland_Window_Driver::DECORATED ||
+              if (!xid || xid->kind != Fl_Wayland_Window_Driver::DECORATED ||
                   !xid->frame)
                   continue;
               if (xid->frame == tool->focus_frame)
@@ -1494,9 +1514,9 @@ void fl_wayland_tablet_cleanup() {
 #if HAVE_CURSOR_SHAPE
       if (t->shape_device) wp_cursor_shape_device_v1_destroy(t->shape_device);
 #endif
-      if (t->cursor_surface) wl_surface_destroy(t->cursor_surface);
       wl_list_remove(&t->link);
       zwp_tablet_tool_v2_destroy(t->wl_tool);
+      if (t->cursor_surface) wl_surface_destroy(t->cursor_surface);
       delete t;
     }
     zwp_tablet_seat_v2_destroy(g_tablet_seat);
@@ -1557,5 +1577,43 @@ void fl_wayland_tablet_surface_destroyed(struct wl_surface *surface) {
     t->focus_win     = nullptr;
     t->in_proximity  = false;
     tablet_tool_reset_frame(t);
+  }
+}
+
+/*
+ Called from Fl_Wayland_Window_Driver::hide() just before libdecor_frame_unref().
+
+ Freeing a libdecor frame destroys its decoration wl_surfaces (titlebar,
+ borders, shadow).  When the pen is over the titlebar, tool->focus_surface is
+ one of those surfaces and tool->focus_frame is the frame, but
+ fl_wayland_tablet_surface_destroyed() only ever sees the *main* surface, so
+ without this hook the tool keeps a dangling surface/frame (typically
+ across the tip-up that follows a tap on the close button).
+ */
+void fl_wayland_tablet_frame_destroyed(struct libdecor_frame *frame) {
+  if (!g_tablet_seat || !frame) return;
+
+  bool any = false;
+  TabletTool *t;
+  wl_list_for_each(t, &g_tool_list, link) {
+    // Tools known to be over this frame's titlebar, plus tools focused on a
+    // surface that is not an FLTK window and was not recognised as a titlebar
+    // (decoration borders/shadow); the latter cannot be attributed to a frame,
+    // so they are dropped too rather than left dangling.
+    const bool on_frame   = (t->focus_frame == frame);
+    const bool on_unknown = (!t->focus_frame && !t->focus_win && t->focus_surface);
+    if (!on_frame && !on_unknown) continue;
+
+    t->focus_frame   = nullptr;
+    t->focus_surface = nullptr;
+    t->focus_win     = nullptr;
+    t->in_proximity  = false;  // resumes at the next proximity_in
+    // Pending frame flags are kept on purpose: a queued `up` must still reach
+    // tablet_end_stroke() in tool_cb_frame().
+    any = true;
+  }
+  if (any) {
+    gtk_shell_surface = nullptr;
+    gtk_shell_window  = nullptr;
   }
 }

@@ -67,6 +67,7 @@ Window fl_window = 0;
 
 #if FLTK_HAVE_PEN_SUPPORT
 extern void fl_wayland_tablet_cursor_changed(Fl_Window *win);
+extern void fl_wayland_tablet_frame_destroyed(struct libdecor_frame *frame);
 #endif
 
 struct wld_window *Fl_Wayland_Window_Driver::wld_window = NULL;
@@ -518,6 +519,11 @@ void Fl_Wayland_Window_Driver::hide() {
 #endif
     if (wld_win->kind == DECORATED) {
       titlebar_surface_map_erase(wld_win);
+#if FLTK_HAVE_PEN_SUPPORT
+      // libdecor_frame_unref() destroys the decoration (titlebar/border/shadow)
+      // surfaces; a tablet tool may still be focused on one of them.
+      fl_wayland_tablet_frame_destroyed(wld_win->frame);
+#endif
       libdecor_frame_unref(wld_win->frame);
       wld_win->frame = NULL;
       wld_win->xdg_surface = NULL;
