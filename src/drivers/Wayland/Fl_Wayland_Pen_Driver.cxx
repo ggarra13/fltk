@@ -57,7 +57,6 @@
  pen_send(), and pen_send_all() are identical in the Cocoa and Wayland
  drivers.  They are duplicated here intentionally rather than elevated to
  Fl_Base_Pen_Driver to avoid touching the shared API in this patch.
- TODO: move them to Fl_Base_Pen_Driver.cxx and expose via the header.
  */
 #include "Fl_Wayland_Pen_Driver.H"
 #include "src/drivers/Base/Fl_Base_Pen_Driver.H"
@@ -671,7 +670,8 @@ static void tablet_show_cursor(TabletTool *tool, Fl_Cursor c) {
   const int scale = scr->seat->pointer_scale ? scr->seat->pointer_scale : 1;
   zwp_tablet_tool_v2_set_cursor(tool->wl_tool, tool->proximity_serial,
                                 tool->cursor_surface,
-                                image->hotspot_x / scale, image->hotspot_y / scale);
+                                image->hotspot_x / scale,
+                                image->hotspot_y / scale);
   wl_surface_attach(tool->cursor_surface, wl_cursor_image_get_buffer(image), 0, 0);
   wl_surface_set_buffer_scale(tool->cursor_surface, scale);
   wl_surface_damage_buffer(tool->cursor_surface, 0, 0, image->width, image->height);
@@ -679,7 +679,15 @@ static void tablet_show_cursor(TabletTool *tool, Fl_Cursor c) {
   tool->cursor_hidden = false;
 }
 
-// Make the tool's cursor match what the app wants for the window under it.
+// Cursor the app wants for the window under the tool (nearest non-default one).
+static Fl_Cursor tablet_wanted_shape(Fl_Window *win) {
+  for (Fl_Window *w = win; w; w = w->window()) {
+    Fl_Cursor c = Fl_Window_Driver::driver(w)->current_cursor();
+    if (c != FL_CURSOR_DEFAULT && c != FL_CURSOR_NONE) return c;
+  }
+  return FL_CURSOR_DEFAULT;
+}
+
 static void tablet_update_cursor(TabletTool *tool) {
   if (!tool->in_proximity || !tool->focus_surface || !tool->proximity_serial)
     return;
@@ -689,14 +697,9 @@ static void tablet_update_cursor(TabletTool *tool) {
     zwp_tablet_tool_v2_set_cursor(tool->wl_tool, tool->proximity_serial,
                                   nullptr, 0, 0);          // hide
     tool->cursor_hidden = true;
-  } else if (tool->cursor_hidden) {
-    // Restore the cursor of the nearest window that has a non-default one.
-    Fl_Cursor c = FL_CURSOR_DEFAULT;
-    for (Fl_Window *w = win; w; w = w->window()) {
-      Fl_Cursor wc = Fl_Window_Driver::driver(w)->current_cursor();
-      if (wc != FL_CURSOR_DEFAULT && wc != FL_CURSOR_NONE) { c = wc; break; }
-    }
-    tablet_show_cursor(tool, c);
+  } else {
+    // Always (re)send: a new proximity_in serial has no cursor yet.
+    tablet_show_cursor(tool, tablet_wanted_shape(win));
   }
 }
 
@@ -765,8 +768,8 @@ static void tool_cb_proximity_in(void *data, struct zwp_tablet_tool_v2 *,
             xp = xp->next;
         }
     }
-    tablet_update_cursor(tool);
   }
+  tablet_update_cursor(tool);
 }
 
 static void tool_cb_proximity_out(void *data, struct zwp_tablet_tool_v2 *) {
