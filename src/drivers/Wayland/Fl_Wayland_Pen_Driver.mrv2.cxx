@@ -57,7 +57,6 @@
  pen_send(), and pen_send_all() are identical in the Cocoa and Wayland
  drivers.  They are duplicated here intentionally rather than elevated to
  Fl_Base_Pen_Driver to avoid touching the shared API in this patch.
- TODO: move them to Fl_Base_Pen_Driver.cxx and expose via the header.
  */
 #include "Fl_Wayland_Pen_Driver.H"
 #include "src/drivers/Base/Fl_Base_Pen_Driver.H"
@@ -351,7 +350,8 @@ static Fl_Widget *find_below_pen(Fl_Window *topwin, double x, double y)
   if (!topwin) return nullptr;
 
   struct Finder {
-    static Fl_Widget* find_in_group(Fl_Group* g, double gx, double gy)
+    static Fl_Widget* find_in_group(Fl_Group* g, double gx, double gy,
+                                    bool& blocked)
     {
       if (!g) return nullptr;
 
@@ -361,14 +361,29 @@ static Fl_Widget *find_below_pen(Fl_Window *topwin, double x, double y)
         if (!w || !w->visible_r()) continue;
 
         if (!event_inside(w, gx, gy))
-            continue;
+          continue;
 
         if (subscriber_list_.count(w))
-            return w;
+          return w;
 
         if (Fl_Group* sg = w->as_group()) {
-            if (Fl_Widget* found = find_in_group(sg, gx, gy))
-                return found;
+          if (Fl_Widget* found = find_in_group(sg, gx, gy, blocked))
+            return found;
+        }
+        if (blocked)
+          return nullptr;
+
+        // A child Fl_Window is opaque: it hides siblings below it,
+        // even where it contains no pen-aware widget.
+        if (w->as_window()) {
+          blocked = true;
+          return nullptr;
+          // Plain Fl_Group: transparent, keep looking below it.
+        } else {
+          // Visible leaf widget (button, slider...) that is not a pen
+          // subscriber: it covers whatever is below.
+          blocked = true;
+          return nullptr;
         }
       }
 
@@ -380,7 +395,8 @@ static Fl_Widget *find_below_pen(Fl_Window *topwin, double x, double y)
     }
   };
 
-  return Finder::find_in_group(topwin, x, y);
+  bool blocked = false;
+  return Finder::find_in_group(topwin, x, y, blocked);
 }
 
 /*
@@ -432,6 +448,62 @@ static int pen_send_all(TabletTool *tool, int event, State trigger) {
     if (w) pen_send(tool, w, event, trigger, copied);
   }
   return 1;
+}
+
+/*
+ Bits of State that belong to the barrel buttons.
+ */
+static inline State tablet_button_bits(State s) {
+  return s & (State::BUTTON0|State::BUTTON1|State::BUTTON2|State::BUTTON3);
+}
+
+/*
+ Terminate a stroke that the normal frame path cannot close.
+
+ Compositors do not always send `up` before `proximity_out`, and a frame
+ that carries `up` can be dropped by one of the early returns in
+ tool_cb_frame().  Without this, Fl::Pen::e.state keeps TIP_DOWN/ERASER_DOWN
+ and the widget never sees Pen::LIFT.  Because applications read the global
+ Fl::Pen::event_state(), the stale value then leaks into later *mouse*
+ interaction.
+
+ - Forces tool->ev.state to the hover state (barrel buttons are kept).
+ - Zeroes the pressure.
+ - If `send_lift` is true, delivers Pen::LIFT to the widget that holds the
+   pen grab (pushed_).
+ - Always releases the FLTK pen grab.
+ */
+static void tablet_end_stroke(TabletTool *tool, bool send_lift) {
+  const State hover = (tool->type == ZWP_TABLET_TOOL_V2_TYPE_ERASER)
+    ? State::ERASER_HOVERS : State::TIP_HOVERS;
+  tool->ev.state    = hover | tablet_button_bits(tool->ev.state);
+  tool->ev.pressure = 0.0;
+
+  Fl_Widget *w = (pushed_ && pushed_->widget()) ? pushed_->widget() : nullptr;
+  if (send_lift && w) {
+    bool copied = false;
+    pen_send(tool, w, Fl::Pen::LIFT, hover, copied);
+  }
+  if (pushed_) {
+    if (!w || Fl::pushed() == w) Fl::pushed(nullptr);
+    pushed_ = nullptr;
+  }
+}
+
+/*
+ Release every barrel button still marked as held, telling the subscribers.
+ Used when the pen leaves proximity: the compositor will not report the
+ releases any more, so a stuck button (e.g. BUTTON0) would otherwise
+ survive into the next proximity_in.
+ */
+static void tablet_release_buttons(TabletTool *tool) {
+  for (State bit : kButtonBits) {
+    if ((uint32_t)(tool->ev.state) & (uint32_t)bit) {
+      tool->ev.state =
+        static_cast<State>((int)tool->ev.state & ~((int)bit));
+      pen_send_all(tool, Fl::Pen::BUTTON_RELEASE, bit);
+    }
+  }
 }
 
 
@@ -549,9 +621,10 @@ static void tool_cb_removed(void *data, struct zwp_tablet_tool_v2 *wl_tool) {
 #if HAVE_CURSOR_SHAPE
   if (tool->shape_device) wp_cursor_shape_device_v1_destroy(tool->shape_device);
 #endif
-  if (tool->cursor_surface) wl_surface_destroy(tool->cursor_surface);
   wl_list_remove(&tool->link);
   zwp_tablet_tool_v2_destroy(wl_tool);
+  // Destroy the cursor surface only after the tool that may still use it.
+  if (tool->cursor_surface) wl_surface_destroy(tool->cursor_surface);
   delete tool;
 }
 
@@ -615,7 +688,8 @@ static void tablet_show_cursor(TabletTool *tool, Fl_Cursor c) {
   const int scale = scr->seat->pointer_scale ? scr->seat->pointer_scale : 1;
   zwp_tablet_tool_v2_set_cursor(tool->wl_tool, tool->proximity_serial,
                                 tool->cursor_surface,
-                                image->hotspot_x / scale, image->hotspot_y / scale);
+                                image->hotspot_x / scale,
+                                image->hotspot_y / scale);
   wl_surface_attach(tool->cursor_surface, wl_cursor_image_get_buffer(image), 0, 0);
   wl_surface_set_buffer_scale(tool->cursor_surface, scale);
   wl_surface_damage_buffer(tool->cursor_surface, 0, 0, image->width, image->height);
@@ -623,7 +697,15 @@ static void tablet_show_cursor(TabletTool *tool, Fl_Cursor c) {
   tool->cursor_hidden = false;
 }
 
-// Make the tool's cursor match what the app wants for the window under it.
+// Cursor the app wants for the window under the tool (nearest non-default one).
+static Fl_Cursor tablet_wanted_shape(Fl_Window *win) {
+  for (Fl_Window *w = win; w; w = w->window()) {
+    Fl_Cursor c = Fl_Window_Driver::driver(w)->current_cursor();
+    if (c != FL_CURSOR_DEFAULT && c != FL_CURSOR_NONE) return c;
+  }
+  return FL_CURSOR_DEFAULT;
+}
+
 static void tablet_update_cursor(TabletTool *tool) {
   if (!tool->in_proximity || !tool->focus_surface || !tool->proximity_serial)
     return;
@@ -633,14 +715,9 @@ static void tablet_update_cursor(TabletTool *tool) {
     zwp_tablet_tool_v2_set_cursor(tool->wl_tool, tool->proximity_serial,
                                   nullptr, 0, 0);          // hide
     tool->cursor_hidden = true;
-  } else if (tool->cursor_hidden) {
-    // Restore the cursor of the nearest window that has a non-default one.
-    Fl_Cursor c = FL_CURSOR_DEFAULT;
-    for (Fl_Window *w = win; w; w = w->window()) {
-      Fl_Cursor wc = Fl_Window_Driver::driver(w)->current_cursor();
-      if (wc != FL_CURSOR_DEFAULT && wc != FL_CURSOR_NONE) { c = wc; break; }
-    }
-    tablet_show_cursor(tool, c);
+  } else {
+    // Always (re)send: a new proximity_in serial has no cursor yet.
+    tablet_show_cursor(tool, tablet_wanted_shape(win));
   }
 }
 
@@ -649,6 +726,14 @@ static void tool_cb_proximity_in(void *data, struct zwp_tablet_tool_v2 *,
                                   struct zwp_tablet_v2 * /*tablet*/,
                                   struct wl_surface *surface) {
   TabletTool *tool = static_cast<TabletTool *>(data);
+  if (!surface) {
+    // The surface was destroyed while this event was in flight.
+    tool->in_proximity  = false;
+    tool->focus_surface = nullptr;
+    tool->focus_frame   = nullptr;
+    tool->focus_win     = nullptr;
+    return;
+  }
   tool->proximity_serial   = serial;
   tool->focus_surface      = surface;
   tool->focus_frame        = nullptr;
@@ -656,10 +741,12 @@ static void tool_cb_proximity_in(void *data, struct zwp_tablet_tool_v2 *,
   tool->in_proximity       = true;
   tool->frame_proximity_in = true;
   // Set hover state immediately so ev.state is valid even without a tip-down.
-  State btn_bits = tool->ev.state &
-    (State::BUTTON0|State::BUTTON1|State::BUTTON2|State::BUTTON3);
+  // Barrel buttons and pressure from a previous proximity are stale: the
+  // compositor reports button/pressure changes only while in proximity, so
+  // whatever was pending when the tool left can never be released.
   tool->ev.state = (tool->type == ZWP_TABLET_TOOL_V2_TYPE_ERASER
-    ? State::ERASER_HOVERS : State::TIP_HOVERS) | btn_bits;
+    ? State::ERASER_HOVERS : State::TIP_HOVERS);
+  tool->ev.pressure = 0.0;
 
   if (!tool->focus_win)
   {
@@ -668,7 +755,7 @@ static void tool_cb_proximity_in(void *data, struct zwp_tablet_tool_v2 *,
 
     auto drvr = (Fl_Wayland_Screen_Driver*)Fl::screen_driver();
     auto seat = drvr->seat;
-    static bool using_GTK = seat->gtk_shell &&
+    static bool using_GTK = seat && seat->gtk_shell &&
                             (gtk_shell1_get_version(seat->gtk_shell) >= GTK_SURFACE1_TITLEBAR_GESTURE_SINCE_VERSION);
     // check whether surface is the headerbar of a GTK-decorated window
     if (using_GTK)
@@ -676,7 +763,8 @@ static void tool_cb_proximity_in(void *data, struct zwp_tablet_tool_v2 *,
         Fl_X *xp = Fl_X::first;
         while (xp && using_GTK) { // all mapped windows
             struct wld_window *xid = (struct wld_window*)xp->xid;
-            if (xid->kind == Fl_Wayland_Window_Driver::DECORATED &&
+            if (xid && xid->frame &&
+                xid->kind == Fl_Wayland_Window_Driver::DECORATED &&
                 fl_is_surface_from_GTK_titlebar(surface, xid->frame,
                                                 &using_GTK)) {
                 gtk_shell_surface = surface;
@@ -696,7 +784,8 @@ static void tool_cb_proximity_in(void *data, struct zwp_tablet_tool_v2 *,
         Fl_X *xp = Fl_X::first;
         while (xp && using_CAIRO) { // all mapped windows
             struct wld_window *xid = (struct wld_window*)xp->xid;
-            if (xid->kind == Fl_Wayland_Window_Driver::DECORATED &&
+            if (xid && xid->frame &&
+                xid->kind == Fl_Wayland_Window_Driver::DECORATED &&
                 fl_is_surface_from_cairo_titlebar(surface, xid->frame,
                                                   &using_CAIRO)) {
                 tool->focus_frame = xid->frame;
@@ -707,8 +796,8 @@ static void tool_cb_proximity_in(void *data, struct zwp_tablet_tool_v2 *,
             xp = xp->next;
         }
     }
-    tablet_update_cursor(tool);
   }
+  tablet_update_cursor(tool);
 }
 
 static void tool_cb_proximity_out(void *data, struct zwp_tablet_tool_v2 *) {
@@ -736,6 +825,8 @@ static void tool_cb_up(void *data, struct zwp_tablet_tool_v2 *) {
     (State::BUTTON0|State::BUTTON1|State::BUTTON2|State::BUTTON3);
   tool->ev.state = (tool->type == ZWP_TABLET_TOOL_V2_TYPE_ERASER
     ? State::ERASER_HOVERS : State::TIP_HOVERS) | btn_bits;
+  // A lifted tip has no pressure; do not rely on the compositor sending 0.
+  tool->ev.pressure = 0.0;
   tool->frame_up = true;
 }
 
@@ -836,11 +927,20 @@ static int handle_titlebar_events(Fl_Window* win, TabletTool* tool,
                                   double kMinimizeBtn)
 {
     int out = 0;
-    libdecor_frame_ref(tool->focus_frame);
+    // Work on local copies: libdecor_frame_close() can run application code
+    // (and, for SSD frames, do so synchronously) which may end up in
+    // fl_wayland_tablet_frame_destroyed()/fl_wayland_tablet_cleanup() and
+    // clear tool->focus_frame or even free `tool`.  Never read `tool` after
+    // the close request.
+    struct libdecor_frame *frame = tool->focus_frame;
+    if (!frame) return 0;
+    const uint32_t serial     = tool->serial;
+    const bool     dbl_click  = (tool->decor_clicks == 1);
+    libdecor_frame_ref(frame);
     if (x_from_right < kCloseBtn) {
         // Close button
         //win->hide(); <-- do not use this.  Crashes on Vulkan
-        libdecor_frame_close(tool->focus_frame);
+        libdecor_frame_close(frame);
         out = 1;
     } else if (x_from_right < kMaximizeBtn) {
         // Maximize / restore
@@ -853,7 +953,7 @@ static int handle_titlebar_events(Fl_Window* win, TabletTool* tool,
         // Minimize (works)
         win->iconize();
         out = 1;
-    } else if (tool->decor_clicks == 1 && win->resizable()) {
+    } else if (dbl_click && win->resizable()) {
         // Double-click on the title bar → maximize / restore
         if (win->maximize_active())
             win->un_maximize();
@@ -861,13 +961,12 @@ static int handle_titlebar_events(Fl_Window* win, TabletTool* tool,
             win->maximize();
         g_decor_click.valid = false;   // a third tap starts a new sequence
         out = 1;
-    } else if (tool->serial) {
+    } else if (serial) {
         // Title bar drag → move (works)
-        libdecor_frame_move(tool->focus_frame, g_wl_seat,
-                            tool->serial);
+        libdecor_frame_move(frame, g_wl_seat, serial);
         out = 1;
     }
-    libdecor_frame_unref(tool->focus_frame);
+    libdecor_frame_unref(frame);
     return out;
 }
 
@@ -1011,6 +1110,13 @@ static void tool_cb_frame(void *data, struct zwp_tablet_tool_v2 *,
 
   // ── 1. Proximity-out ──────────────────────────────────────────────────────
   if (fr.prox_out) {
+    // Close any stroke still open (up may be in this very frame, or never
+    // sent), so subscribers get Pen::LIFT and e.state is no longer *_DOWN
+    // when OUT_OF_RANGE copies it into Fl::Pen::e.
+    const bool was_down = fr.up ||
+      ((tool->ev.state & State::ANY_DOWN) != (State)0);
+    tablet_end_stroke(tool, was_down);
+    tablet_release_buttons(tool);
     pen_send_all(tool, Fl::Pen::OUT_OF_RANGE, (State)0);
     // Clean up below_pen_ if this tool owns it.
     if (below_pen_ && below_pen_->widget()) {
@@ -1029,6 +1135,7 @@ static void tool_cb_frame(void *data, struct zwp_tablet_tool_v2 *,
     }
     tool->focus_surface = nullptr;
     tool->focus_win     = nullptr;
+    tool->focus_frame   = nullptr;
     tool->prev_state = tool->ev.state;
     return;
   }
@@ -1051,6 +1158,11 @@ static void tool_cb_frame(void *data, struct zwp_tablet_tool_v2 *,
   // Check if over decoration and if so, do an action if needed.
   if (!tool->focus_win || subscriber_list_.empty()) {
 
+      // A pending tip-up must still end the stroke, or the pen grab and
+      // *_DOWN state would outlive the contact.
+      if (fr.up)
+          tablet_end_stroke(tool, true);
+
       // ── frame down on decoration ───────────────────────────────────────
       if (tool->focus_frame && fr.down) {
           tool->decor_clicks = click_count(g_decor_click, tool,
@@ -1063,7 +1175,7 @@ static void tool_cb_frame(void *data, struct zwp_tablet_tool_v2 *,
           for (win = Fl::first_window(); win;
                win = Fl::next_window(win)) {
               wld_window* xid = fl_wl_xid(win);
-              if (xid->kind != Fl_Wayland_Window_Driver::DECORATED ||
+              if (!xid || xid->kind != Fl_Wayland_Window_Driver::DECORATED ||
                   !xid->frame)
                   continue;
               if (xid->frame == tool->focus_frame)
@@ -1109,6 +1221,8 @@ static void tool_cb_frame(void *data, struct zwp_tablet_tool_v2 *,
   // Safe-guard
   if (!eventWindow)
   {
+    if (fr.up)
+      tablet_end_stroke(tool, true);
     tool->prev_state = tool->ev.state;
     return;
   }
@@ -1117,11 +1231,10 @@ static void tool_cb_frame(void *data, struct zwp_tablet_tool_v2 *,
 
   if (!is_menu_window) {
       // ── 3. Modal / grab guards ──────────────────────────────────────────
-      if (Fl::grab() && Fl::grab() != eventWindow) {
-          tool->prev_state = tool->ev.state;
-          return;
-      }
-      if (Fl::modal() && Fl::modal() != eventWindow) {
+      if ((Fl::grab() && Fl::grab() != eventWindow) ||
+          (Fl::modal() && Fl::modal() != eventWindow)) {
+          if (fr.up)
+              tablet_end_stroke(tool, true);
           tool->prev_state = tool->ev.state;
           return;
       }
@@ -1418,9 +1531,9 @@ void fl_wayland_tablet_cleanup() {
 #if HAVE_CURSOR_SHAPE
       if (t->shape_device) wp_cursor_shape_device_v1_destroy(t->shape_device);
 #endif
-      if (t->cursor_surface) wl_surface_destroy(t->cursor_surface);
       wl_list_remove(&t->link);
       zwp_tablet_tool_v2_destroy(t->wl_tool);
+      if (t->cursor_surface) wl_surface_destroy(t->cursor_surface);
       delete t;
     }
     zwp_tablet_seat_v2_destroy(g_tablet_seat);
@@ -1481,5 +1594,43 @@ void fl_wayland_tablet_surface_destroyed(struct wl_surface *surface) {
     t->focus_win     = nullptr;
     t->in_proximity  = false;
     tablet_tool_reset_frame(t);
+  }
+}
+
+/*
+ Called from Fl_Wayland_Window_Driver::hide() just before libdecor_frame_unref().
+
+ Freeing a libdecor frame destroys its decoration wl_surfaces (titlebar,
+ borders, shadow).  When the pen is over the titlebar, tool->focus_surface is
+ one of those surfaces and tool->focus_frame is the frame, but
+ fl_wayland_tablet_surface_destroyed() only ever sees the *main* surface, so
+ without this hook the tool keeps a dangling surface/frame (typically
+ across the tip-up that follows a tap on the close button).
+ */
+void fl_wayland_tablet_frame_destroyed(struct libdecor_frame *frame) {
+  if (!g_tablet_seat || !frame) return;
+
+  bool any = false;
+  TabletTool *t;
+  wl_list_for_each(t, &g_tool_list, link) {
+    // Tools known to be over this frame's titlebar, plus tools focused on a
+    // surface that is not an FLTK window and was not recognised as a titlebar
+    // (decoration borders/shadow); the latter cannot be attributed to a frame,
+    // so they are dropped too rather than left dangling.
+    const bool on_frame   = (t->focus_frame == frame);
+    const bool on_unknown = (!t->focus_frame && !t->focus_win && t->focus_surface);
+    if (!on_frame && !on_unknown) continue;
+
+    t->focus_frame   = nullptr;
+    t->focus_surface = nullptr;
+    t->focus_win     = nullptr;
+    t->in_proximity  = false;  // resumes at the next proximity_in
+    // Pending frame flags are kept on purpose: a queued `up` must still reach
+    // tablet_end_stroke() in tool_cb_frame().
+    any = true;
+  }
+  if (any) {
+    gtk_shell_surface = nullptr;
+    gtk_shell_window  = nullptr;
   }
 }
