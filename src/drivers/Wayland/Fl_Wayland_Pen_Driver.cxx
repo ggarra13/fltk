@@ -350,7 +350,8 @@ static Fl_Widget *find_below_pen(Fl_Window *topwin, double x, double y)
   if (!topwin) return nullptr;
 
   struct Finder {
-    static Fl_Widget* find_in_group(Fl_Group* g, double gx, double gy)
+    static Fl_Widget* find_in_group(Fl_Group* g, double gx, double gy,
+                                    bool& blocked)
     {
       if (!g) return nullptr;
 
@@ -360,14 +361,29 @@ static Fl_Widget *find_below_pen(Fl_Window *topwin, double x, double y)
         if (!w || !w->visible_r()) continue;
 
         if (!event_inside(w, gx, gy))
-            continue;
+          continue;
 
         if (subscriber_list_.count(w))
-            return w;
+          return w;
 
         if (Fl_Group* sg = w->as_group()) {
-            if (Fl_Widget* found = find_in_group(sg, gx, gy))
-                return found;
+          if (Fl_Widget* found = find_in_group(sg, gx, gy, blocked))
+            return found;
+        }
+        if (blocked)
+          return nullptr;
+
+        // A child Fl_Window is opaque: it hides siblings below it,
+        // even where it contains no pen-aware widget.
+        if (w->as_window()) {
+          blocked = true;
+          return nullptr;
+          // Plain Fl_Group: transparent, keep looking below it.
+        } else {
+          // Visible leaf widget (button, slider...) that is not a pen
+          // subscriber: it covers whatever is below.
+          blocked = true;
+          return nullptr;
         }
       }
 
@@ -379,7 +395,8 @@ static Fl_Widget *find_below_pen(Fl_Window *topwin, double x, double y)
     }
   };
 
-  return Finder::find_in_group(topwin, x, y);
+  bool blocked = false;
+  return Finder::find_in_group(topwin, x, y, blocked);
 }
 
 /*
