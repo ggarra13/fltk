@@ -151,21 +151,67 @@ static bool event_inside(Fl_Widget *w, double x, double y) {
   }
 }
 
+
 /*
- Find the widget under the pen event.
- Search the subscriber list for widgets that are inside the same top window,
- are visible, and are within the give coordinates. Subwindow aware.
+  Find the topmost subscribed widget under (x, y) in top-window coordinates.
+  Handles:
+  - Normal widgets
+  - Widgets inside groups
+  - Subwindows (Fl_Window as child with can_expand_outside_parent_)
+  - Separate top-level windows that are themselves subscribers
  */
-static Fl_Widget *find_below_pen(Fl_Window *win, double x, double y) {
-  for (auto &sub: subscriber_list_) {
-    Fl_Widget *candidate = sub.second->widget();
-    if (candidate && (candidate->top_window() == win)) {
-      if (candidate->visible() && event_inside(candidate, x, y)) {
-        return candidate;
+static Fl_Widget *find_below_pen(Fl_Window *topwin, double x, double y)
+{
+  if (!topwin) return nullptr;
+
+  struct Finder {
+    static Fl_Widget* find_in_group(Fl_Group* g, double gx, double gy,
+                                    bool& blocked)
+    {
+      if (!g) return nullptr;
+
+      // 1. Check children back-to-front (topmost first)
+      for (int i = g->children() - 1; i >= 0; --i) {
+        Fl_Widget* w = g->child(i);
+        if (!w || !w->visible_r()) continue;
+
+        if (!event_inside(w, gx, gy))
+          continue;
+
+        if (subscriber_list_.count(w))
+          return w;
+
+        if (Fl_Group* sg = w->as_group()) {
+          if (Fl_Widget* found = find_in_group(sg, gx, gy, blocked))
+            return found;
+        }
+        if (blocked)
+          return nullptr;
+
+        // A child Fl_Window is opaque: it hides siblings below it,
+        // even where it contains no pen-aware widget.
+        if (w->as_window()) {
+          blocked = true;
+          return nullptr;
+          // Plain Fl_Group: transparent, keep looking below it.
+        } else {
+          // Visible leaf widget (button, slider...) that is not a pen
+          // subscriber: it covers whatever is below.
+          blocked = true;
+          return nullptr;
+        }
       }
+
+      // 2. Check if THIS window/group is a pen subscriber
+      if (g->visible_r() && subscriber_list_.count(g))
+          return g;
+
+      return nullptr;
     }
-  }
-  return nullptr;
+  };
+
+  bool blocked = false;
+  return Finder::find_in_group(topwin, x, y, blocked);
 }
 
 /*
@@ -406,7 +452,7 @@ bool fl_cocoa_tablet_handler(NSEvent *event, Fl_Window *eventWindow) {
       Fl::pushed(receiver);
     }
   } else if (is_up) {
-    State trigger = button_to_trigger([event buttonNumber], true);
+    State trigger = button_to_trigger([event buttonNumber], false);
     if ([event buttonNumber] == 0)
       pen_send(receiver, Fl::Pen::LIFT, trigger, event_data_copied);
     else
