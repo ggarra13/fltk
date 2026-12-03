@@ -251,6 +251,30 @@ static int pen_send_all(int event, State trigger) {
 }
 
 /*
+ Barrel buttons currently held, as reported by mouse-button events.
+ Most tablet drivers on macOS (XP-Pen, Huion, Wacom...) report the barrel
+ buttons as RightMouse/OtherMouse down/up events, often with the tablet
+ data missing or with a buttonMask that does not contain the barrel bits.
+ We therefore track them ourselves, and merge them with buttonMask.
+ */
+static State barrel_state_ { State::NONE };
+
+static inline State clear_bits(State s, State bits) {
+  return (State)((uint32_t)s & ~(uint32_t)bits);
+}
+
+/* NSEvent button number (1..4) to the barrel button State bit. */
+static inline State barrel_bit(NSInteger button) {
+  switch (button) {
+    case 1: return State::BUTTON0;  // right mouse   = lower barrel button
+    case 2: return State::BUTTON1;  // middle mouse  = upper barrel button
+    case 3: return State::BUTTON2;
+    case 4: return State::BUTTON3;
+    default: return State::NONE;
+  }
+}
+
+/*
  Convert the NSEvent button number to Fl::Pen::State,
  */
 static State button_to_trigger(NSInteger button, bool down) {
@@ -326,24 +350,45 @@ bool fl_cocoa_tablet_handler(NSEvent *event, Fl_Window *eventWindow) {
       ev.twist = [event rotation]; // TODO: untested
       // ev.proximity = [event proximity]; // not supported in AppKit
     }
-    if (device_type_ == NSPointingDeviceTypeEraser) {
-      if ([event buttonMask] & 1)
-        ev.state = State::ERASER_DOWN;
-      else
-        ev.state = State::ERASER_HOVERS;
-    } else {
-      if ([event buttonMask] & 1)
-        ev.state = State::TIP_DOWN;
-      else
-        ev.state = State::TIP_HOVERS;
-    }
-    if ([event buttonMask] & 0x0002) ev.state |= State::BUTTON0;
-    if ([event buttonMask] & 0x0004) ev.state |= State::BUTTON1;
-    if ([event buttonMask] & 0x0008) ev.state |= State::BUTTON2;
-    if ([event buttonMask] & 0x0010) ev.state |= State::BUTTON3;
+    // buttonMask is only valid for tablet-point events. Calling it on a
+    // plain mouse event (what many drivers synthesize for barrel buttons)
+    // returns garbage or nothing.
+    NSUInteger mask = (is_point && !is_proximity) ? [event buttonMask] : 0;
+    NSInteger button = (is_down || is_up) ? [event buttonNumber] : -1;
+
+    // Barrel buttons reported as mouse buttons.
+    if (is_down && button >= 1)
+      barrel_state_ |= barrel_bit(button);
+    else if (is_up && button >= 1)
+      barrel_state_ = clear_bits(barrel_state_, barrel_bit(button));
+
+    // Tip: from the mask, or from the left mouse button when the mask is
+    // not available. A left mouse up always lifts the tip.
+    bool tip_down = (mask & 1) ||
+                    (type == NSEventTypeLeftMouseDown) ||
+                    (type == NSEventTypeLeftMouseDragged);
+    if (type == NSEventTypeLeftMouseUp)
+      tip_down = false;
+
+    if (device_type_ == NSPointingDeviceTypeEraser)
+      ev.state = tip_down ? State::ERASER_DOWN : State::ERASER_HOVERS;
+    else
+      ev.state = tip_down ? State::TIP_DOWN : State::TIP_HOVERS;
+
+    // Barrel buttons: union of mouse-button tracking and buttonMask.
+    State barrel = barrel_state_;
+    if (mask & 0x0002) barrel |= State::BUTTON0;
+    if (mask & 0x0004) barrel |= State::BUTTON1;
+    if (mask & 0x0008) barrel |= State::BUTTON2;
+    if (mask & 0x0010) barrel |= State::BUTTON3;
+    // The mask of an "up" event may still contain the button being released.
+    if (is_up && button >= 1)
+      barrel = clear_bits(barrel, barrel_bit(button));
+    ev.state |= barrel;
     // printf("0x%08x\n", [event buttonMask]);
   }
   if (is_proximity) {
+    barrel_state_ = State::NONE;  // never keep a stuck barrel button
     ev.pen_id = (int)[event vendorID];
     device_type_ = [event pointingDeviceType];
   }
