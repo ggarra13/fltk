@@ -65,6 +65,10 @@ std::map<struct wl_surface*, struct wld_window*> Fl_Wayland_Window_Driver::title
 Window fl_window = 0;
 #endif
 
+#if FLTK_HAVE_PEN_SUPPORT
+extern void fl_wayland_tablet_cursor_changed(Fl_Window *win);
+extern void fl_wayland_tablet_frame_destroyed(struct libdecor_frame *frame);
+#endif
 
 struct wld_window *Fl_Wayland_Window_Driver::wld_window = NULL;
 bool Fl_Wayland_Window_Driver::new_popup = false; // to support tall menu buttons
@@ -415,6 +419,15 @@ void Fl_Wayland_Window_Driver::flush() {
     }
     return;
   }
+  if (pWindow->as_vk_window()) {
+    int W = pWindow->w();
+    int H = pWindow->h();
+    float scale = fl_graphics_driver->scale();
+    Fl_Wayland_Window_Driver::in_flush_ = true;
+    Fl_Window_Driver::flush();
+    Fl_Wayland_Window_Driver::in_flush_ = false;
+    return;
+  }
   struct wld_window *window = fl_wl_xid(pWindow);
   if (!window || !window->configured_width) return;
 
@@ -506,6 +519,11 @@ void Fl_Wayland_Window_Driver::hide() {
 #endif
     if (wld_win->kind == DECORATED) {
       titlebar_surface_map_erase(wld_win);
+#if FLTK_HAVE_PEN_SUPPORT
+      // libdecor_frame_unref() destroys the decoration (titlebar/border/shadow)
+      // surfaces; a tablet tool may still be focused on one of them.
+      fl_wayland_tablet_frame_destroyed(wld_win->frame);
+#endif
       libdecor_frame_unref(wld_win->frame);
       wld_win->frame = NULL;
       wld_win->xdg_surface = NULL;
@@ -1639,12 +1657,15 @@ void Fl_Wayland_Window_Driver::makeWindow()
     // the state of the parent surface is applied."
     new_window->configured_width = pWindow->w();
     new_window->configured_height = pWindow->h();
-    if (!pWindow->as_gl_window())  {
+    if (!pWindow->as_gl_window() && !pWindow->as_vk_window())  {
+      parent->fl_win->wait_for_expose();
       wl_surface_commit(parent->wl_surface);
     }
     wait_for_expose_value = 0;
     pWindow->border(0);
     checkSubwindowFrame(); // make sure subwindow doesn't leak outside parent
+    // \@note: \@bug: NOT on FLTK main branch.  Must keep for fixing bug #1307
+    if (can_expand_outside_parent_) parent->covered = true;
   } else { // a window without decoration
     new_window->kind = UNFRAMED;
     new_window->xdg_surface = xdg_wm_base_get_xdg_surface(scr_driver->xdg_wm_base,
@@ -1777,11 +1798,23 @@ int Fl_Wayland_Window_Driver::set_cursor(Fl_Cursor c) {
       xid->custom_cursor = NULL;
     }
     current_cursor_ = c;
+#if FLTK_HAVE_PEN_SUPPORT
+    fl_wayland_tablet_cursor_changed(pWindow);
+#endif
     if (c == FL_CURSOR_NONE) return 0;
     Fl_Wayland_Screen_Driver::do_set_cursor(scr_driver->seat, NULL, c);
     return 1;
   }
 #endif // HAVE_CURSOR_SHAPE
+  if (c == FL_CURSOR_NONE) {
+    if (xid->custom_cursor) {
+      delete_cursor(xid->custom_cursor);
+      xid->custom_cursor = NULL;
+    }
+    current_cursor_ = c;
+    fl_wayland_tablet_cursor_changed(pWindow);
+    return 0;
+  }
   if (!scr_driver->seat->cursor_theme) return 1;
   // Cursor names are the files of directory /usr/share/icons/XXXX/cursors/
   // where XXXX is the name of the current 'cursor theme'.
@@ -1831,6 +1864,9 @@ int Fl_Wayland_Window_Driver::set_cursor(Fl_Cursor c) {
   }
   current_cursor_ = c;
   scr_driver->set_cursor();
+#if FLTK_HAVE_PEN_SUPPORT
+  fl_wayland_tablet_cursor_changed(pWindow);
+#endif
   return 1;
 }
 
@@ -2119,11 +2155,11 @@ void Fl_Wayland_Window_Driver::resize(int X, int Y, int W, int H) {
       }
     } else if (fl_win->kind == SUBWINDOW && fl_win->subsurface) { // a subwindow
       wl_subsurface_set_position(fl_win->subsurface, X * f, Y * f);
-      if (!pWindow->as_gl_window()) Fl_Wayland_Graphics_Driver::buffer_release(fl_win);
+      if (!pWindow->as_gl_window() && !pWindow->as_vk_window()) Fl_Wayland_Graphics_Driver::buffer_release(fl_win);
       fl_win->configured_width = W;
       fl_win->configured_height = H;
     } else if (fl_win->xdg_surface) { // a window without border
-      if (!pWindow->as_gl_window()) Fl_Wayland_Graphics_Driver::buffer_release(fl_win);
+      if (!pWindow->as_gl_window() && !pWindow->as_vk_window()) Fl_Wayland_Graphics_Driver::buffer_release(fl_win);
       fl_win->configured_width = W;
       fl_win->configured_height = H;
       W *= f; H *= f;

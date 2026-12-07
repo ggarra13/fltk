@@ -134,9 +134,6 @@ jobs:
       run: cmake --build . --config $BUILD_TYPE
 
   build-wayland-arm64:
-    # Don't run this job on 'push' events:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
-
     runs-on: ubuntu-24.04-arm
 
     steps:
@@ -187,7 +184,7 @@ jobs:
       run: cmake --build . --config $BUILD_TYPE
 
   build-macos:
-    runs-on: macos-latest
+    runs-on: macos-15
 
     steps:
     - uses: actions/checkout@v6
@@ -199,7 +196,7 @@ jobs:
     # - name: Install prerequisites
     #   run: |
     #     brew install ninja
-
+        
     - name: Create Build Environment
       run: cmake -E make_directory ${{github.workspace}}/build
 
@@ -256,10 +253,7 @@ jobs:
       working-directory: ${{github.workspace}}/build
       run: cmake --build . --config Release
 
-  build-windows-arm:
-    # Don't run this job on 'push' events:
-    if: github.event_name == 'workflow_dispatch' || github.event_name == 'schedule'
-
+  build-windows-11-arm:
     # Note: For details see above (job "build-windows")
     runs-on: windows-11-arm
 

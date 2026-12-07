@@ -151,21 +151,67 @@ static bool event_inside(Fl_Widget *w, double x, double y) {
   }
 }
 
+
 /*
- Find the widget under the pen event.
- Search the subscriber list for widgets that are inside the same top window,
- are visible, and are within the give coordinates. Subwindow aware.
+  Find the topmost subscribed widget under (x, y) in top-window coordinates.
+  Handles:
+  - Normal widgets
+  - Widgets inside groups
+  - Subwindows (Fl_Window as child with can_expand_outside_parent_)
+  - Separate top-level windows that are themselves subscribers
  */
-static Fl_Widget *find_below_pen(Fl_Window *win, double x, double y) {
-  for (auto &sub: subscriber_list_) {
-    Fl_Widget *candidate = sub.second->widget();
-    if (candidate && (candidate->top_window() == win)) {
-      if (candidate->visible() && event_inside(candidate, x, y)) {
-        return candidate;
+static Fl_Widget *find_below_pen(Fl_Window *topwin, double x, double y)
+{
+  if (!topwin) return nullptr;
+
+  struct Finder {
+    static Fl_Widget* find_in_group(Fl_Group* g, double gx, double gy,
+                                    bool& blocked)
+    {
+      if (!g) return nullptr;
+
+      // 1. Check children back-to-front (topmost first)
+      for (int i = g->children() - 1; i >= 0; --i) {
+        Fl_Widget* w = g->child(i);
+        if (!w || !w->visible_r()) continue;
+
+        if (!event_inside(w, gx, gy))
+          continue;
+
+        if (subscriber_list_.count(w))
+          return w;
+
+        if (Fl_Group* sg = w->as_group()) {
+          if (Fl_Widget* found = find_in_group(sg, gx, gy, blocked))
+            return found;
+        }
+        if (blocked)
+          return nullptr;
+
+        // A child Fl_Window is opaque: it hides siblings below it,
+        // even where it contains no pen-aware widget.
+        if (w->as_window()) {
+          blocked = true;
+          return nullptr;
+          // Plain Fl_Group: transparent, keep looking below it.
+        } else {
+          // Visible leaf widget (button, slider...) that is not a pen
+          // subscriber: it covers whatever is below.
+          blocked = true;
+          return nullptr;
+        }
       }
+
+      // 2. Check if THIS window/group is a pen subscriber
+      if (g->visible_r() && subscriber_list_.count(g))
+          return g;
+
+      return nullptr;
     }
-  }
-  return nullptr;
+  };
+
+  bool blocked = false;
+  return Finder::find_in_group(topwin, x, y, blocked);
 }
 
 /*
@@ -202,6 +248,30 @@ static int pen_send_all(int event, State trigger) {
       pen_send(w, event, trigger, copied);
   }
   return 1;
+}
+
+/*
+ Barrel buttons currently held, as reported by mouse-button events.
+ Most tablet drivers on macOS (XP-Pen, Huion, Wacom...) report the barrel
+ buttons as RightMouse/OtherMouse down/up events, often with the tablet
+ data missing or with a buttonMask that does not contain the barrel bits.
+ We therefore track them ourselves, and merge them with buttonMask.
+ */
+static State barrel_state_ { State::NONE };
+
+static inline State clear_bits(State s, State bits) {
+  return (State)((uint32_t)s & ~(uint32_t)bits);
+}
+
+/* NSEvent button number (1..4) to the barrel button State bit. */
+static inline State barrel_bit(NSInteger button) {
+  switch (button) {
+    case 1: return State::BUTTON0;  // right mouse   = lower barrel button
+    case 2: return State::BUTTON1;  // middle mouse  = upper barrel button
+    case 3: return State::BUTTON2;
+    case 4: return State::BUTTON3;
+    default: return State::NONE;
+  }
 }
 
 /*
@@ -280,24 +350,45 @@ bool fl_cocoa_tablet_handler(NSEvent *event, Fl_Window *eventWindow) {
       ev.twist = [event rotation]; // TODO: untested
       // ev.proximity = [event proximity]; // not supported in AppKit
     }
-    if (device_type_ == NSPointingDeviceTypeEraser) {
-      if ([event buttonMask] & 1)
-        ev.state = State::ERASER_DOWN;
-      else
-        ev.state = State::ERASER_HOVERS;
-    } else {
-      if ([event buttonMask] & 1)
-        ev.state = State::TIP_DOWN;
-      else
-        ev.state = State::TIP_HOVERS;
-    }
-    if ([event buttonMask] & 0x0002) ev.state |= State::BUTTON0;
-    if ([event buttonMask] & 0x0004) ev.state |= State::BUTTON1;
-    if ([event buttonMask] & 0x0008) ev.state |= State::BUTTON2;
-    if ([event buttonMask] & 0x0010) ev.state |= State::BUTTON3;
+    // buttonMask is only valid for tablet-point events. Calling it on a
+    // plain mouse event (what many drivers synthesize for barrel buttons)
+    // returns garbage or nothing.
+    NSUInteger mask = (is_point && !is_proximity) ? [event buttonMask] : 0;
+    NSInteger button = (is_down || is_up) ? [event buttonNumber] : -1;
+
+    // Barrel buttons reported as mouse buttons.
+    if (is_down && button >= 1)
+      barrel_state_ |= barrel_bit(button);
+    else if (is_up && button >= 1)
+      barrel_state_ = clear_bits(barrel_state_, barrel_bit(button));
+
+    // Tip: from the mask, or from the left mouse button when the mask is
+    // not available. A left mouse up always lifts the tip.
+    bool tip_down = (mask & 1) ||
+                    (type == NSEventTypeLeftMouseDown) ||
+                    (type == NSEventTypeLeftMouseDragged);
+    if (type == NSEventTypeLeftMouseUp)
+      tip_down = false;
+
+    if (device_type_ == NSPointingDeviceTypeEraser)
+      ev.state = tip_down ? State::ERASER_DOWN : State::ERASER_HOVERS;
+    else
+      ev.state = tip_down ? State::TIP_DOWN : State::TIP_HOVERS;
+
+    // Barrel buttons: union of mouse-button tracking and buttonMask.
+    State barrel = barrel_state_;
+    if (mask & 0x0002) barrel |= State::BUTTON0;
+    if (mask & 0x0004) barrel |= State::BUTTON1;
+    if (mask & 0x0008) barrel |= State::BUTTON2;
+    if (mask & 0x0010) barrel |= State::BUTTON3;
+    // The mask of an "up" event may still contain the button being released.
+    if (is_up && button >= 1)
+      barrel = clear_bits(barrel, barrel_bit(button));
+    ev.state |= barrel;
     // printf("0x%08x\n", [event buttonMask]);
   }
   if (is_proximity) {
+    barrel_state_ = State::NONE;  // never keep a stuck barrel button
     ev.pen_id = (int)[event vendorID];
     device_type_ = [event pointingDeviceType];
   }
@@ -406,7 +497,7 @@ bool fl_cocoa_tablet_handler(NSEvent *event, Fl_Window *eventWindow) {
       Fl::pushed(receiver);
     }
   } else if (is_up) {
-    State trigger = button_to_trigger([event buttonNumber], true);
+    State trigger = button_to_trigger([event buttonNumber], false);
     if ([event buttonNumber] == 0)
       pen_send(receiver, Fl::Pen::LIFT, trigger, event_data_copied);
     else
