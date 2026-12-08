@@ -130,10 +130,10 @@ set(METAL_LIBRARIES
     "-framework QuartzCore"
     "-framework Cocoa")
 if(METAL_FOUND)
-  set(MTLDEMO_LIBS fltk::fltk ${METAL_LIBRARIES})
-  set(MTLDEMO_SHARED fltk::fltk-shared ${METAL_LIBRARIES})
+  set(MTLDEMO_LIBS fltk::fltk fltk::mtl ${METAL_LIBRARIES})
+  set(MTLDEMO_SHARED fltk::fltk-shared fltk::mtl-shared ${METAL_LIBRARIES})
 else()
-  set(MTLDEMO_SHARED fltk::fltk-shared ${METAL_LIBRARIES})
+  set(MTLDEMO_SHARED fltk::fltk-shared ftlk::mtl-shared ${METAL_LIBRARIES})
 endif()
 
 # set FLTK_SHARED and IMAGES_SHARED depending on the platform (MSVC or ...)

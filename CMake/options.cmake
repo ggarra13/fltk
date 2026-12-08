@@ -806,8 +806,17 @@ else(FLTK_BUILD_VK)
   set(HAVE_VK FALSE)
 endif(FLTK_BUILD_VK)
 
+
+if(FLTK_BUILD_MTL AND APPLE)
+  set(METAL_FOUND TRUE)
+else(FLTK_BUILD_MTL AND APPLE)
+  set(METAL_FOUND FALSE)
+  set(HAVE_MTL FALSE)
+endif(FLTK_BUILD_MTL AND APPLE)
+
 mark_as_advanced(OPENGL_LIB) # internal cache variable, not relevant for users
 mark_as_advanced(VULKAN_LIB) # internal cache variable, not relevant for users
+mark_as_advanced(METAL_LIB) # internal cache variable, not relevant for users
 
 # FIXME: the following is necessary because this variable may have been removed
 # from the cache above. It has been marked "advanced" before in resources.cmake.
@@ -927,8 +936,13 @@ endif()
   endif()
 endif(VULKAN_FOUND)
 
-if(APPLE)
-    set(METAL_FOUND TRUE)
+set(FLTK_METAL_FOUND FALSE)
+if(METAL_FOUND)
+    set(FLTK_METAL_FOUND TRUE)
+    set(METAL_LIBRARIES
+	"-framework Metal"
+	"-framework QuartzCore"
+	"-framework Cocoa")
 endif()
 
 #######################################################################

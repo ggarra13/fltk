@@ -562,20 +562,27 @@ set(GLCPPFILES
 
 set(VKCPPFILES
   Fl_Vk_Choice.cxx
-  # Fl_Vk_Device_Plugin.cxx
-  # Fl Vk_Overlay.cxx
   Fl_Vk_Utils.cxx
   Fl_Vk_Window.cxx
   Fl_Vk_Headless_Window.cxx
-  vk_draw.cxx  # to remove.
   vk.cxx
-  # vk_start.cxx
 )
 
 set(VK_DRIVER_FILES
   Fl_Vk_Window_Driver.cxx
   Fl_Vk_Window_Driver_format.cxx  
   Fl_Vk_Headless_Window_Driver.cxx
+)
+
+set(MTL_MMFILES
+    Fl_Mtl_Window.mm
+    Fl_Mtl_Library.mm
+)
+
+set(MTL_HEADER_FILES
+)
+
+set(MTL_DRIVER_FILES
 )
 
 if(FLTK_BACKEND_WAYLAND)
@@ -730,27 +737,6 @@ if(APPLE AND NOT FLTK_BACKEND_X11)
     drivers/Cocoa/Fl_Cocoa_Printer_Driver.mm
     Fl_Native_File_Chooser_MAC.mm
     Fl_MacOS_Sys_Menu_Bar.mm
-  )
- 
-  list(APPEND MMFILES
-      Fl_Mtl_Library.mm
-      Fl_Mtl_Window.mm
-  )
-  # set_source_files_properties(
-  #     Fl_Mtl_Window.mm
-  #     PROPERTIES
-  #     COMPILE_FLAGS "-fobjc-arc"
-  # )
-  # set_source_files_properties(
-  #     Fl_Mtl_Library.mm
-  #     PROPERTIES
-  #     COMPILE_FLAGS "-fobjc-arc"
-  # )
-
-  set(VK_DRIVER_FILES
-      Fl_Vk_Window_Driver.cxx
-      Fl_Vk_Window_Driver_format.cxx  
-      Fl_Vk_Headless_Window_Driver.cxx
   )
   
   if(FLTK_HAVE_PEN_SUPPORT)
@@ -1107,6 +1093,14 @@ if(FLTK_USE_VK)
   add_optional_libs(fltk_vk)
 endif(FLTK_USE_VK)
 
+if(FLTK_USE_MTL)
+  fl_add_library(fltk_mtl STATIC "${MTL_MMFILES};${MTL_HEADER_FILES};${MTL_DRIVER_HEADER_FILES}")
+  target_link_libraries(fltk_mtl PUBLIC ${METAL_LIBRARIES} fltk::fltk ${CMAKE_DL_LIBS})
+
+  # Add "optional libs" (FIXME: this can be optimized, we don't need *all* these libs here)
+  add_optional_libs(fltk_mtl)
+endif(FLTK_USE_MTL)
+
 #######################################################################
 # Build shared libraries (optional)
 #######################################################################
@@ -1177,6 +1171,15 @@ if(FLTK_BUILD_SHARED_LIBS AND NOT MSVC)
     add_optional_libs(fltk_vk-shared)
 
   endif(FLTK_USE_VK)
+
+  if(FLTK_USE_MTL)
+    fl_add_library(fltk_mtl SHARED "${MTL_MMFILES};${MTL_HEADER_FILES};${MTL_DRIVER_HEADER_FILES}")
+    target_link_libraries(fltk_mtl-shared PRIVATE ${METAL_LIBRARIES} fltk::fltk-shared ${CMAKE_DL_LIBS})
+
+    # Add "optional libs" (FIXME: this can be optimized, we don't need *all* these libs here)
+    add_optional_libs(fltk_mtl-shared)
+
+  endif(FLTK_USE_MTL)
 
 endif(FLTK_BUILD_SHARED_LIBS AND NOT MSVC)
 
