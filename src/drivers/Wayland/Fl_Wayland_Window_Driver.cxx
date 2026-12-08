@@ -2061,7 +2061,17 @@ static bool mouse_driven_resize(Fl_Window *win) {
   }
   return false;
 }
-
+// true if grp contains a Vulkan window at any depth (through plain groups too)
+static bool hosts_vk_window(Fl_Group *grp) {
+  for (int i = 0; i < grp->children(); i++) {
+    Fl_Widget *c = grp->child(i);
+    if (c->as_window() && c->as_window()->as_vk_window()) return true;
+    if (Fl_Group *g = c->as_group()) {
+      if (hosts_vk_window(g)) return true;
+    }
+  }
+  return false;
+}
 
 void Fl_Wayland_Window_Driver::resize(int X, int Y, int W, int H) {
   static int depth = 0;
@@ -2094,8 +2104,8 @@ void Fl_Wayland_Window_Driver::resize(int X, int Y, int W, int H) {
   }
   Fl_Window *parent = this->parent() ? pWindow->window() : NULL;
   struct wld_window *parent_xid = parent ? fl_wl_xid(parent) : NULL;
-//printf("resize[%p] %dx%d is_a_resize=%d is_a_move=%d depth=%d parent_xid->frame_cb=%p\n", pWindow,W,H,is_a_resize,is_a_move,depth, (parent_xid?parent_xid->frame_cb:0) );
-  if (depth == 1 && fl_win && parent_xid && parent_xid->frame_cb && can_expand_outside_parent_) {
+  // printf("resize[%p] %dx%d is_a_resize=%d is_a_move=%d depth=%d parent_xid->frame_cb=%p\n", pWindow,W,H,is_a_resize,is_a_move,depth, (parent_xid?parent_xid->frame_cb:0) );
+  if (depth == 1 && fl_win && parent_xid && parent_xid->frame_cb && can_expand_outside_parent_ && !hosts_vk_window(parent)) {
     // When moving or resizing a subwindow independently from its parent while the parent window
     // is being redrawn, the processing depends on whether the moved/resize window
     // is a draggable-subwindow. For a draggable subwindow having can_expand_outside_parent_ != 0,

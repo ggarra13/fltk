@@ -172,12 +172,13 @@ void Fl_Wayland_Vk_Window_Driver::resize(int is_a_resize, int W, int H) {
   struct wld_window *xid = fl_wl_xid(pWindow);
   if (!xid) return;
 
-  // Always set up the frame callback — this is safe regardless of scale.
-  if (xid->kind == Fl_Wayland_Window_Driver::DECORATED && !xid->frame_cb) {
-    xid->frame_cb = wl_surface_frame(xid->wl_surface);
-    wl_callback_add_listener(xid->frame_cb,
-                             Fl_Wayland_Graphics_Driver::p_surface_frame_listener, xid);
-  }
+  // // Always set up the frame callback — this is safe regardless of scale.
+  // if (xid->kind == Fl_Wayland_Window_Driver::DECORATED && !xid->frame_cb) {
+  //   xid->frame_cb = wl_surface_frame(xid->wl_surface);
+  //   wl_callback_add_listener(xid->frame_cb,
+  //                            Fl_Wayland_Graphics_Driver::p_surface_frame_listener, xid);
+  //   wl_surface_commit(xid->wl_surface);
+  // }
 
   // Guard: if live swapchain images are present (m_buffers non-empty) and
   // the buffer scale is changing, do NOT call wl_surface_set_buffer_scale()
