@@ -731,6 +731,28 @@ if(APPLE AND NOT FLTK_BACKEND_X11)
     Fl_Native_File_Chooser_MAC.mm
     Fl_MacOS_Sys_Menu_Bar.mm
   )
+ 
+  list(APPEND MMFILES
+      Fl_Mtl_Library.mm
+      Fl_Mtl_Window.mm
+  )
+  # set_source_files_properties(
+  #     Fl_Mtl_Window.mm
+  #     PROPERTIES
+  #     COMPILE_FLAGS "-fobjc-arc"
+  # )
+  # set_source_files_properties(
+  #     Fl_Mtl_Library.mm
+  #     PROPERTIES
+  #     COMPILE_FLAGS "-fobjc-arc"
+  # )
+
+  set(VK_DRIVER_FILES
+      Fl_Vk_Window_Driver.cxx
+      Fl_Vk_Window_Driver_format.cxx  
+      Fl_Vk_Headless_Window_Driver.cxx
+  )
+  
   if(FLTK_HAVE_PEN_SUPPORT)
     list(APPEND MMFILES
       drivers/Cocoa/Fl_Cocoa_Pen_Driver.mm

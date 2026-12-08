@@ -125,6 +125,17 @@ else()
   endif()
 endif()
 
+set(METAL_LIBRARIES
+    "-framework Metal"
+    "-framework QuartzCore"
+    "-framework Cocoa")
+if(METAL_FOUND)
+  set(MTLDEMO_LIBS fltk::fltk ${METAL_LIBRARIES})
+  set(MTLDEMO_SHARED fltk::fltk-shared ${METAL_LIBRARIES})
+else()
+  set(MTLDEMO_SHARED fltk::fltk-shared ${METAL_LIBRARIES})
+endif()
+
 # set FLTK_SHARED and IMAGES_SHARED depending on the platform (MSVC or ...)
 
 if(MSVC)
@@ -318,6 +329,16 @@ if(VULKAN_FOUND)
     endif()
 endif(VULKAN_FOUND)
     
+# Metal demos. These programs can't be built w/o Metal
+if(METAL_FOUND)
+    find_file(HAS_GLM glm/glm.hpp)
+    if (HAS_GLM)
+	fl_create_example(mtl_cube mtl_cube.cxx "${MTLDEMO_LIBS}")
+    else()
+        message(WARNING "No glm-dev package.  mtl_cube will not be built!")
+    endif()
+endif(METAL_FOUND)
+
 # Test FLTK headers for variable shadowing [-Wshadow] (STR 2728)
 #
 # The following test program is added only for GNU or Clang compilers which

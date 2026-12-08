@@ -60,6 +60,15 @@
 #define BORDER_WIDTH 2
 
 /*
+ * HAVE_MTL:
+ *
+ * Do you have Metal? Set this to 0 if you don't have or plan to use
+ * Metal, and FLTK will be smaller.
+ */
+
+#cmakedefine01 HAVE_MTL
+
+/*
  * HAVE_VK:
  *
  * Do you have Vulkan? Set this to 0 if you don't have or plan to use

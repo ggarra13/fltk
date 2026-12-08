@@ -707,6 +707,8 @@ endif(FLTK_OPTION_SVG)
 
 # FIXME: GLU libs have already been searched in resources.cmake
 
+set(FLTK_USE_MTL FALSE)
+
 set(FLTK_USE_VK FALSE)
 
 set(HAVE_GL LIB_GL OR LIB_MesaGL)
@@ -725,6 +727,14 @@ option(FLTK_BUILD_VK "use Vulkan and build fltk_vulkan library" OFF)
 if(FLTK_BUILD_VK)
   set(HAVE_VK TRUE)
   set(FLTK_USE_VK TRUE)
+endif()
+
+# VK is often built from a non system directory, so we don't
+# enclose this in HAVE_MTL like HAVE_GL
+option(FLTK_BUILD_MTL "use Metal and build fltk_metal library" OFF)
+if(FLTK_BUILD_MTL)
+  set(HAVE_MTL TRUE)
+  set(FLTK_USE_MTL TRUE)
 endif()
 
 if(FLTK_BUILD_GL)
@@ -916,6 +926,10 @@ endif()
     message(FATAL_ERROR "shaderc_combined not found!")
   endif()
 endif(VULKAN_FOUND)
+
+if(APPLE)
+    set(METAL_FOUND TRUE)
+endif()
 
 #######################################################################
 option(FLTK_OPTION_LARGE_FILE "enable large file support" ON)
