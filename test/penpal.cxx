@@ -26,9 +26,16 @@
 // Fl::Pen::ENTER, the event handler should not send any mouse events until
 // Fl::Pen::LEAVE.
 
+//
+// Added two buttons to test their behavior under the different OSes.
+// Unsubscribed is a button unsubscribed to the Pen/Tablet API.
+// Subscribed is a button subscribed and reacting to the Pen/Tablet API.
+//
+
 #include <FL/Fl.H>
 #include <FL/Fl_Window.H>
 #include <FL/Fl_Box.H>
+#include <FL/Fl_Button.H>
 #include <FL/Fl_Menu_Item.H>
 #include <FL/Fl_Menu_Bar.H>
 #include <FL/platform.H>
@@ -37,12 +44,45 @@
 #include <FL/Fl_Image_Surface.H>
 #include <FL/names.h>
 
+#include <iostream>
 #include <memory>
 
 extern Fl_Menu_Item app_menu[];
 extern int popup_app_menu();
 Fl_Widget *cv1 { nullptr };
 Fl_Window *cvwin { nullptr };
+
+class Button : public Fl_Button
+{
+public:
+    Button(int X, int Y, int W, int H, const char* L = 0) :
+        Fl_Button(X, Y, W, H, L)
+        {
+        }
+
+    int handle(int e) override
+        {
+            switch (e)
+            {
+            case FL_FOCUS:
+            case FL_UNFOCUS:
+            case FL_ENTER:
+            case Fl::Pen::ENTER:
+            case FL_LEAVE:
+            case Fl::Pen::LEAVE:
+                return 1;
+            case FL_PUSH:
+                std::cerr << "FL_PUSH" << std::endl;
+                // do_callback();
+                return 1;
+            case Fl::Pen::TOUCH:
+                std::cerr << "Fl::Pen::TOUCH" << std::endl;
+                // do_callback();
+                return 0;
+            }
+            return Fl_Button::handle(e);
+        }
+};
 
 //
 // The canvas interface implements incremental drawing and handles draw events.
@@ -398,7 +438,7 @@ int main(int argc, char **argv)
   menu_bar->menu_end();
 
   // One testing canvas is just a regular child widget of the window
-  auto canvas_widget_0 = new CanvasWidget( 10, 35, 200, 200, "CV0");
+  auto canvas_widget_0 = new CanvasWidget( 10, 65, 200, 170, "CV0");
 
   // The second canvas is inside a group
   auto cv1_group = new Fl_Group(215, 30, 210, 210);
@@ -411,6 +451,15 @@ int main(int argc, char **argv)
   auto canvas_widget_2 = new CanvasWindow(430, 35, 200, 200, "CV2");
   canvas_widget_2->end();
 
+  auto but1 = new Fl_Button(10, 30, 100, 20, "Unsubscribed");
+  but1->callback([](Fl_Widget* w, void*) {
+      std::cerr << "but1 callback" << std::endl;
+  });
+  auto but2 = new Button(110, 30, 90, 20, "Subscribed");
+  but2->callback([](Fl_Widget* w, void*) {
+      std::cerr << "but2 callback" << std::endl;
+  });
+
   window->end();
 
   // A fourth canvas is a top level window by itself.
@@ -422,6 +471,7 @@ int main(int argc, char **argv)
   Fl::Pen::subscribe(canvas_widget_1);
   Fl::Pen::subscribe(canvas_widget_2);
   Fl::Pen::subscribe(cv_window);
+  Fl::Pen::subscribe(but2);
 
   window->show(argc, argv);
   canvas_widget_2->show();
