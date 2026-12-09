@@ -350,49 +350,37 @@ static Fl_Widget *find_below_pen(Fl_Window *topwin, double x, double y)
   if (!topwin) return nullptr;
 
   struct Finder {
-    static Fl_Widget* find_in_group(Fl_Group* g, double gx, double gy,
-                                    bool& blocked)
-    {
-      if (!g) return nullptr;
+    static Fl_Widget* find_in_group(Fl_Group* g, double gx, double gy, bool& blocked)
+      {
+        if (!g) return nullptr;
 
-      // 1. Check children back-to-front (topmost first)
-      for (int i = g->children() - 1; i >= 0; --i) {
-        Fl_Widget* w = g->child(i);
-        if (!w || !w->visible_r()) continue;
+        for (int i = g->children() - 1; i >= 0; --i) {
+          Fl_Widget* w = g->child(i);
+          if (!w || !w->visible_r()) continue;
+          if (!event_inside(w, gx, gy)) continue;
 
-        if (!event_inside(w, gx, gy))
-          continue;
+          if (Fl_Group* sg = w->as_group()) {
+            // find_in_group() checks sg itself *after* its children
+            if (Fl_Widget* found = find_in_group(sg, gx, gy, blocked))
+              return found;
+            if (blocked) break;            // let g itself be considered below
+            if (w->as_window()) { blocked = true; break; }
+            continue;                      // plain group: transparent
+          }
 
-        if (subscriber_list_.count(w))
-          return w;
+          if (subscriber_list_.count(w))
+            return w;
 
-        if (Fl_Group* sg = w->as_group()) {
-          if (Fl_Widget* found = find_in_group(sg, gx, gy, blocked))
-            return found;
-        }
-        if (blocked)
-          return nullptr;
-
-        // A child Fl_Window is opaque: it hides siblings below it,
-        // even where it contains no pen-aware widget.
-        if (w->as_window()) {
+          // visible non-subscribed leaf covers whatever is below
           blocked = true;
-          return nullptr;
-          // Plain Fl_Group: transparent, keep looking below it.
-        } else {
-          // Visible leaf widget (button, slider...) that is not a pen
-          // subscriber: it covers whatever is below.
-          blocked = true;
-          return nullptr;
+          break;
         }
-      }
 
-      // 2. Check if THIS window/group is a pen subscriber
-      if (g->visible_r() && subscriber_list_.count(g))
+        // The group/window itself, only after its children had their chance
+        if (g->visible_r() && subscriber_list_.count(g))
           return g;
-
-      return nullptr;
-    }
+        return nullptr;
+      }
   };
 
   bool blocked = false;
