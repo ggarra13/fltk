@@ -344,13 +344,14 @@ static bool event_inside(Fl_Widget *w, double x, double y) {
   - Widgets inside groups
   - Subwindows (Fl_Window as child with can_expand_outside_parent_)
   - Separate top-level windows that are themselves subscribers
- */
+*/
 static Fl_Widget *find_below_pen(Fl_Window *topwin, double x, double y)
 {
   if (!topwin) return nullptr;
 
   struct Finder {
-    static Fl_Widget* find_in_group(Fl_Group* g, double gx, double gy, bool& blocked)
+    static Fl_Widget* find_in_group(Fl_Group* g, double gx, double gy,
+                                    bool& blocked)
       {
         if (!g) return nullptr;
 
@@ -360,23 +361,25 @@ static Fl_Widget *find_below_pen(Fl_Window *topwin, double x, double y)
           if (!event_inside(w, gx, gy)) continue;
 
           if (Fl_Group* sg = w->as_group()) {
-            // find_in_group() checks sg itself *after* its children
+            // Children first; this also checks sg itself *after* its children.
             if (Fl_Widget* found = find_in_group(sg, gx, gy, blocked))
               return found;
-            if (blocked) break;            // let g itself be considered below
-            if (w->as_window()) { blocked = true; break; }
-            continue;                      // plain group: transparent
+            if (blocked) return nullptr;       // a non-subscribed leaf covers the pen
+            if (w->as_window()) {              // opaque child window
+              blocked = true;
+              return nullptr;
+            }
+            continue;                          // plain group: transparent
           }
 
           if (subscriber_list_.count(w))
-            return w;
+            return w;                          // subscribed leaf (PanelButton, DragButton)
 
-          // visible non-subscribed leaf covers whatever is below
-          blocked = true;
-          break;
+          blocked = true;                      // non-subscribed leaf (FileButton...)
+          return nullptr;                      // -> no pen receiver -> mouse fallback
         }
 
-        // The group/window itself, only after its children had their chance
+        // Pen is over g's own background (no child under it): g itself, if subscribed.
         if (g->visible_r() && subscriber_list_.count(g))
           return g;
         return nullptr;
