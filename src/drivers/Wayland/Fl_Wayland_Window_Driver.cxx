@@ -39,6 +39,8 @@
 #include <FL/Fl_Image_Surface.H>
 #include <FL/Fl_Menu_Button.H>
 #include <string.h>
+#include <map>
+#include <deque>
 #include <math.h> // for ceil()
 #include <sys/types.h> // for pid_t
 #include <unistd.h> // for getpid()
@@ -69,6 +71,8 @@ Window fl_window = 0;
 extern void fl_wayland_tablet_cursor_changed(Fl_Window *win);
 extern void fl_wayland_tablet_frame_destroyed(struct libdecor_frame *frame);
 #endif
+
+static void origin_track_forget(struct wld_window *w); // see Fl_Wayland_Window_Driver::resize()
 
 struct wld_window *Fl_Wayland_Window_Driver::wld_window = NULL;
 bool Fl_Wayland_Window_Driver::new_popup = false; // to support tall menu buttons
@@ -561,6 +565,7 @@ void Fl_Wayland_Window_Driver::hide() {
       Fl_Wayland_Window_Driver::wld_window = NULL;
     }
     if (wld_win->frame_cb) wl_callback_destroy(wld_win->frame_cb); // useful for GL subwins
+    origin_track_forget(wld_win);
     free(wld_win);
   }
   delete ip;
@@ -2073,6 +2078,72 @@ static bool hosts_vk_window(Fl_Group *grp) {
   return false;
 }
 
+// ---------------------------------------------------------------------------
+// Origin of a moved subwindow, as the *compositor* sees it.
+//
+// wl_subsurface_set_position() takes effect only when the parent surface is
+// committed, whereas Fl_Window::x()/y() change at once.  Pointer and tablet
+// events carry surface-local coordinates computed by the compositor with the
+// origin it uses when it generates the event, so events received between the
+// move and the compositor's acknowledgement must be converted with the *old*
+// origin.  Using x()/y() there makes e_x_root jump by the last displacement,
+// which a drag loop such as "new_pos = pos_at_push + (root - root_at_push)"
+// feeds back into the next move (undamped oscillation).
+//
+// After each committed move a wl_display_sync() is queued.  Events received
+// before its "done" were generated with the previous origin.
+// ---------------------------------------------------------------------------
+namespace {
+struct origin_ack_t { struct wl_callback *cb; int x, y; };
+struct origin_track_t {
+  int x, y;                          // origin used by the compositor (valid while pending is not empty)
+  std::deque<origin_ack_t> pending;  // position changes sent, not yet acknowledged
+};
+}
+static std::map<struct wld_window*, origin_track_t> origin_tracks;
+
+static void origin_sync_done(void *data, struct wl_callback *cb, uint32_t) {
+  wl_callback_destroy(cb);
+  std::map<struct wld_window*, origin_track_t>::iterator it =
+    origin_tracks.find((struct wld_window*)data);
+  if (it == origin_tracks.end() || it->second.pending.empty()) return;
+  origin_track_t &t = it->second;
+  t.x = t.pending.front().x;
+  t.y = t.pending.front().y;
+  t.pending.pop_front();
+  if (t.pending.empty()) origin_tracks.erase(it); // compositor and FLTK agree again
+}
+
+static const struct wl_callback_listener origin_sync_listener = { origin_sync_done };
+
+static void origin_track_move(struct wld_window *w, int old_x, int old_y, int new_x, int new_y) {
+  origin_track_t &t = origin_tracks[w];
+  if (t.pending.empty()) { t.x = old_x; t.y = old_y; }
+  struct wl_callback *cb = wl_display_sync(fl_wl_display());
+  wl_callback_add_listener(cb, &origin_sync_listener, w);
+  origin_ack_t ack = { cb, new_x, new_y };
+  t.pending.push_back(ack);
+}
+
+static void origin_track_forget(struct wld_window *w) {
+  std::map<struct wld_window*, origin_track_t>::iterator it = origin_tracks.find(w);
+  if (it == origin_tracks.end()) return;
+  for (size_t i = 0; i < it->second.pending.size(); i++)
+    wl_callback_destroy(it->second.pending[i].cb);
+  origin_tracks.erase(it);
+}
+
+// Origin (relative to its parent, in FLTK units) that the compositor currently
+// uses for subwindow win. Equals win->x(), win->y() unless a move is unacknowledged.
+void fl_wayland_subwindow_origin(Fl_Window *win, int *x, int *y) {
+  struct wld_window *w = fl_wl_xid(win);
+  std::map<struct wld_window*, origin_track_t>::iterator it =
+    w ? origin_tracks.find(w) : origin_tracks.end();
+  if (it != origin_tracks.end()) { *x = it->second.x; *y = it->second.y; }
+  else { *x = win->x(); *y = win->y(); }
+}
+
+
 void Fl_Wayland_Window_Driver::resize(int X, int Y, int W, int H) {
   static int depth = 0;
   struct wld_window *fl_win = fl_wl_xid(pWindow);
@@ -2085,6 +2156,7 @@ void Fl_Wayland_Window_Driver::resize(int X, int Y, int W, int H) {
   if (fl_win && fl_win->kind == DECORATED && !xdg_toplevel()) {
     pWindow->wait_for_expose();
   }
+  const int old_x = x(), old_y = y(); // origin before this call
   int is_a_move = (X != x() || Y != y());
   bool true_rescale = Fl_Window::is_a_rescale();
   float f = fl_win ? Fl::screen_scale(pWindow->screen_num()) : 1;
@@ -2206,6 +2278,9 @@ void Fl_Wayland_Window_Driver::resize(int X, int Y, int W, int H) {
         wl_surface_commit(parent_xid->wl_surface);
       }
     }
+    // a move was committed above: remember which origin the compositor still uses
+    if (is_a_move && fl_win->subsurface && (depth > 1 || parent_xid->buffer))
+      origin_track_move(fl_win, old_x, old_y, X, Y);
     checkSubwindowFrame(); // make sure subwindow doesn't leak outside parent
   }
   depth--;
