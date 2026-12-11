@@ -116,6 +116,9 @@ static Fl_Window *gtk_shell_window = nullptr;
 // fl_xmousewin tracks which window last received pointer/pen events.
 extern Fl_Window *fl_xmousewin;
 
+// Origin of a subwindow as currently used by the compositor (Fl_Wayland_Window_Driver.cxx)
+extern void fl_wayland_subwindow_origin(Fl_Window *win, int *x, int *y);
+
 using namespace Fl::Pen;
 
 // C+11 Safe defined
@@ -521,8 +524,12 @@ static void coords_from_surface(TabletTool *tool,
   int delta_x = 0, delta_y = 0;
   Fl_Window *w = win;
   while (w->parent()) {
-    delta_x += w->x();
-    delta_y += w->y();
+    // Surface coordinates are relative to the origin the compositor uses for
+    // the subwindow, which lags behind w->x()/y() while a move is unacknowledged.
+    int ox, oy;
+    fl_wayland_subwindow_origin(w, &ox, &oy);
+    delta_x += ox;
+    delta_y += oy;
     w = w->window();
   }
   Fl_Window *top = w; // top-level window
