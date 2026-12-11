@@ -344,7 +344,7 @@ static bool event_inside(Fl_Widget *w, double x, double y) {
   - Widgets inside groups
   - Subwindows (Fl_Window as child with can_expand_outside_parent_)
   - Separate top-level windows that are themselves subscribers
- */
+*/
 static Fl_Widget *find_below_pen(Fl_Window *topwin, double x, double y)
 {
   if (!topwin) return nullptr;
@@ -352,47 +352,38 @@ static Fl_Widget *find_below_pen(Fl_Window *topwin, double x, double y)
   struct Finder {
     static Fl_Widget* find_in_group(Fl_Group* g, double gx, double gy,
                                     bool& blocked)
-    {
-      if (!g) return nullptr;
+      {
+        if (!g) return nullptr;
 
-      // 1. Check children back-to-front (topmost first)
-      for (int i = g->children() - 1; i >= 0; --i) {
-        Fl_Widget* w = g->child(i);
-        if (!w || !w->visible_r()) continue;
+        for (int i = g->children() - 1; i >= 0; --i) {
+          Fl_Widget* w = g->child(i);
+          if (!w || !w->visible_r()) continue;
+          if (!event_inside(w, gx, gy)) continue;
 
-        if (!event_inside(w, gx, gy))
-          continue;
+          if (Fl_Group* sg = w->as_group()) {
+            // Children first; this also checks sg itself *after* its children.
+            if (Fl_Widget* found = find_in_group(sg, gx, gy, blocked))
+              return found;
+            if (blocked) return nullptr;       // a non-subscribed leaf covers the pen
+            if (w->as_window()) {              // opaque child window
+              blocked = true;
+              return nullptr;
+            }
+            continue;                          // plain group: transparent
+          }
 
-        if (subscriber_list_.count(w))
-          return w;
+          if (subscriber_list_.count(w))
+            return w;                          // subscribed leaf (PanelButton, DragButton)
 
-        if (Fl_Group* sg = w->as_group()) {
-          if (Fl_Widget* found = find_in_group(sg, gx, gy, blocked))
-            return found;
+          blocked = true;                      // non-subscribed leaf (FileButton...)
+          return nullptr;                      // -> no pen receiver -> mouse fallback
         }
-        if (blocked)
-          return nullptr;
 
-        // A child Fl_Window is opaque: it hides siblings below it,
-        // even where it contains no pen-aware widget.
-        if (w->as_window()) {
-          blocked = true;
-          return nullptr;
-          // Plain Fl_Group: transparent, keep looking below it.
-        } else {
-          // Visible leaf widget (button, slider...) that is not a pen
-          // subscriber: it covers whatever is below.
-          blocked = true;
-          return nullptr;
-        }
-      }
-
-      // 2. Check if THIS window/group is a pen subscriber
-      if (g->visible_r() && subscriber_list_.count(g))
+        // Pen is over g's own background (no child under it): g itself, if subscribed.
+        if (g->visible_r() && subscriber_list_.count(g))
           return g;
-
-      return nullptr;
-    }
+        return nullptr;
+      }
   };
 
   bool blocked = false;
@@ -657,6 +648,18 @@ static uint32_t tablet_shape_for(Fl_Cursor c) {
     case FL_CURSOR_HAND:   return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_GRAB;
     case FL_CURSOR_HELP:   return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_HELP;
     case FL_CURSOR_MOVE:   return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_MOVE;
+    case FL_CURSOR_N:      return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_N_RESIZE;
+    case FL_CURSOR_E:      return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_E_RESIZE;
+    case FL_CURSOR_W:      return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_W_RESIZE;
+    case FL_CURSOR_S:      return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_S_RESIZE;
+    case FL_CURSOR_NS:     return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NS_RESIZE;
+    case FL_CURSOR_WE:     return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_EW_RESIZE;
+    case FL_CURSOR_NE:     return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NE_RESIZE;
+    case FL_CURSOR_NW:     return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NW_RESIZE;
+    case FL_CURSOR_SE:     return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SE_RESIZE;
+    case FL_CURSOR_SW:     return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_SW_RESIZE;
+    case FL_CURSOR_NESW:   return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NESW_RESIZE;
+    case FL_CURSOR_NWSE:   return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_NWSE_RESIZE;
     default:               return WP_CURSOR_SHAPE_DEVICE_V1_SHAPE_DEFAULT;
   }
 }

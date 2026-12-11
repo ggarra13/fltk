@@ -77,8 +77,8 @@ public:
                 return 1;
             case Fl::Pen::TOUCH:
                 std::cerr << "Fl::Pen::TOUCH" << std::endl;
-                // do_callback();
-                return 0;
+                do_callback();
+                return 1;
             }
             return Fl_Button::handle(e);
         }

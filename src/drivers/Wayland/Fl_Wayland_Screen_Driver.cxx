@@ -231,14 +231,21 @@ static inline void checkdouble() {
 struct wl_display *Fl_Wayland_Screen_Driver::wl_display = NULL;
 
 
+// Origin of a subwindow as currently used by the compositor (Fl_Wayland_Window_Driver.cxx)
+extern void fl_wayland_subwindow_origin(Fl_Window *win, int *x, int *y);
+
 static Fl_Window *event_coords_from_surface(struct wl_surface *surface,
                                        wl_fixed_t surface_x, wl_fixed_t surface_y) {
   Fl_Window *win = Fl_Wayland_Window_Driver::surface_to_window(surface);
   if (!win) return NULL;
   int delta_x = 0, delta_y = 0;
   while (win->parent()) {
-    delta_x += win->x();
-    delta_y += win->y();
+    // Surface coordinates are relative to the origin the compositor uses for
+    // the subwindow, which lags behind win->x()/y() while a move is unacknowledged.
+    int ox, oy;
+    fl_wayland_subwindow_origin(win, &ox, &oy);
+    delta_x += ox;
+    delta_y += oy;
     win = win->window();
   }
   float f = Fl::screen_scale(win->screen_num());
