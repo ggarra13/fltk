@@ -731,11 +731,73 @@ static void tablet_update_cursor(TabletTool *tool) {
   }
 }
 
+// ── TEMPORARY DEBUG (set MRV2_PEN_DEBUG=1; remove after diagnosis) ──────────
+#include <stdio.h>
+#include <stdlib.h>
+static bool pen_dbg_on() {
+  static int on = -1;
+  if (on < 0) { const char *e = getenv("MRV2_PEN_DEBUG"); on = (e && *e && *e != '0'); }
+  return on;
+}
+static const char *pen_dbg_win(Fl_Window *w) {
+  static char buf[4][112]; static unsigned i = 0;
+  if (!w) return "-";
+  char *b = buf[i++ & 3];
+  snprintf(b, 112, "%p'%s'%s%s", (void*)w, w->label() ? w->label() : "",
+           w->parent() ? "(sub)" : "", w == Fl::modal() ? "(MODAL)" : "");
+  return b;
+}
+static const char *pen_dbg_kind(struct wl_surface *s) {
+  if (!s) return "NULL";
+  Fl_Window *w = Fl_Wayland_Window_Driver::surface_to_window(s);
+  if (!w) return "NOT-an-FLTK-window (decoration?)";
+  return w == Fl::modal() ? "modal content" : (w->parent() ? "FLTK subwindow" : "FLTK toplevel");
+}
+static unsigned pen_dbg_id(struct wl_surface *s) {
+  return s ? (unsigned)wl_proxy_get_id((struct wl_proxy *)s) : 0u;
+}
+static struct wl_surface *pen_dbg_modal_surface() {
+  Fl_Window *m = Fl::modal();
+  struct wld_window *x = m ? fl_wl_xid(m) : nullptr;
+  return x ? x->wl_surface : nullptr;
+}
+static void pen_dbg_frame(TabletTool *t, bool pi, bool po, bool dn, bool up,
+                          bool motion) {
+  if (!pen_dbg_on()) return;
+  // Print only when something interesting changes, not on every motion frame.
+  static struct { struct wl_surface *s; Fl_Window *w; bool inprox, pi, po, dn, up, mnf; } last = {};
+  const bool mnf = motion && !t->focus_surface;   // motion with no focus surface
+  if (last.s == t->focus_surface && last.w == t->focus_win &&
+      last.inprox == t->in_proximity && last.pi == pi && last.po == po &&
+      last.dn == dn && last.up == up && last.mnf == mnf) return;
+  last.s = t->focus_surface; last.w = t->focus_win; last.inprox = t->in_proximity;
+  last.pi = pi; last.po = po; last.dn = dn; last.up = up; last.mnf = mnf;
+  fprintf(stderr,
+    "[pen] frame t=%u in_prox=%d prox_in=%d prox_out=%d down=%d up=%d motion_without_focus=%d\n"
+    "[pen]   focus_surface=%p (%s) focus_win=%s focus_frame=%p\n"
+    "[pen]   modal=%s modal_surface=%p grab=%s\n"
+    "[pen]   ids: focus=wl_surface#%u modal=wl_surface#%u | pen surface-local=(%.1f,%.1f) | modal %dx%d scale=%.2f\n",
+    t->frame_time, t->in_proximity, pi, po, dn, up, mnf,
+    (void*)t->focus_surface, pen_dbg_kind(t->focus_surface),
+    pen_dbg_win(t->focus_win), (void*)t->focus_frame,
+    pen_dbg_win(Fl::modal()), (void*)pen_dbg_modal_surface(),
+    pen_dbg_win(Fl::grab()),
+    pen_dbg_id(t->focus_surface), pen_dbg_id(pen_dbg_modal_surface()),
+    t->decor_sx, t->decor_sy,
+    Fl::modal() ? Fl::modal()->w() : 0, Fl::modal() ? Fl::modal()->h() : 0,
+    Fl::modal() ? (double)Fl::screen_scale(Fl::modal()->screen_num()) : 0.0);
+}
+// ── end TEMPORARY DEBUG ─────────────────────────────────────────────────────
+
 static void tool_cb_proximity_in(void *data, struct zwp_tablet_tool_v2 *,
                                   uint32_t serial,
                                   struct zwp_tablet_v2 * /*tablet*/,
                                   struct wl_surface *surface) {
   TabletTool *tool = static_cast<TabletTool *>(data);
+  if (pen_dbg_on())
+    fprintf(stderr, "[pen] proximity_in serial=%u surface=%p wl_surface#%u (%s) -> window %s\n",
+            serial, (void*)surface, pen_dbg_id(surface), pen_dbg_kind(surface),
+            pen_dbg_win(surface ? Fl_Wayland_Window_Driver::surface_to_window(surface) : nullptr));
   if (!surface) {
     // The surface was destroyed while this event was in flight.
     tool->in_proximity  = false;
@@ -816,6 +878,9 @@ static void tool_cb_proximity_in(void *data, struct zwp_tablet_tool_v2 *,
 
 static void tool_cb_proximity_out(void *data, struct zwp_tablet_tool_v2 *) {
   TabletTool *tool           = static_cast<TabletTool *>(data);
+  if (pen_dbg_on())
+    fprintf(stderr, "[pen] proximity_out (focus_surface=%p %s)\n",
+            (void*)tool->focus_surface, pen_dbg_kind(tool->focus_surface));
   tool->in_proximity         = false;
   tool->frame_proximity_out  = true;
   gtk_shell_window           = nullptr;
@@ -1122,6 +1187,21 @@ static void tool_cb_frame(void *data, struct zwp_tablet_tool_v2 *,
   fr.btn_released = tool->frame_buttons_released;
   tablet_tool_reset_frame(tool);
 
+  // A long popup menu scrolls by changing menu_offset_y(), which can happen
+  // with no pen motion.  ev.x/y were computed in tool_cb_motion() with the
+  // offset of that moment, so a tip-down/up could pick a different item than
+  // the one under the pen.  Rebuild them from the last raw surface
+  // coordinates with the current offset before dispatching.
+  if ((fr.down || fr.up) && tool->in_proximity && tool->focus_surface) {
+    Fl_Window *fw =
+      Fl_Wayland_Window_Driver::surface_to_window(tool->focus_surface);
+    if (fw && fw->menu_window())
+      coords_from_surface(tool, wl_fixed_from_double(tool->decor_sx),
+                          wl_fixed_from_double(tool->decor_sy));
+  }
+
+  pen_dbg_frame(tool, fr.prox_in, fr.prox_out, fr.down, fr.up, fr.motion);
+
   // ── 1. Proximity-out ──────────────────────────────────────────────────────
   if (fr.prox_out) {
     // Close any stroke still open (up may be in this very frame, or never
@@ -1295,6 +1375,8 @@ static void tool_cb_frame(void *data, struct zwp_tablet_tool_v2 *,
       Fl::e_state  |= FL_BUTTON1;
       Fl::e_keysym  = FL_Button + 1;
       Fl::e_is_click = 1;
+      // fprintf(stderr, "FL_PUSH on %p %s\n", eventWindow,
+      //         (eventWindow->label() ? eventWindow->label() : "nolabel"));
       Fl::handle(FL_PUSH, eventWindow);
     } else if (frame_up) {
       Fl::e_state  &= ~FL_BUTTON1;
@@ -1655,6 +1737,9 @@ void fl_wayland_tablet_frame_destroyed(struct libdecor_frame *frame) {
     const bool on_frame   = (t->focus_frame == frame);
     const bool on_unknown = (!t->focus_frame && !t->focus_win && t->focus_surface);
     if (!on_frame && !on_unknown) continue;
+    if (pen_dbg_on())
+      fprintf(stderr, "[pen] frame_destroyed: clearing focus (surface=%p on_frame=%d on_unknown=%d)\n",
+              (void*)t->focus_surface, on_frame, on_unknown);
 
     t->focus_frame   = nullptr;
     t->focus_surface = nullptr;
