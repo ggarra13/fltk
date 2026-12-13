@@ -493,7 +493,42 @@ static void titlebar_surface_map_erase(struct wld_window *xid) {
 }
 
 
+// Real position of each menu popup, as reported by the compositor in
+// popup_configure(): relative to the parent window's geometry, in surface units.
+// FLTK's own Fl_Window::x()/y() of a popup are only a logical position (a tall
+// popup is slid by the compositor), so input that arrives in the *parent's*
+// surface space cannot be hit-tested against them directly.
+static std::map<Fl_Window*, std::pair<int, int> > popup_origins;
+
+// Express a position given in the surface space of `parent_top` (the top-level
+// window that owns the open menu) in the surface space of `popup`.
+// Used by the tablet driver: the compositor keeps a tablet tool focused on the
+// window below a newly opened popup until the tool's next motion, and for as
+// long as its tip stays down.
+bool fl_wayland_popup_coords_from_parent(Fl_Window *popup, Fl_Window *parent_top,
+                                         double sx, double sy,
+                                         double *psx, double *psy) {
+  auto it = popup_origins.find(popup);
+  if (it == popup_origins.end()) return false;           // not configured yet
+  if (Fl_Window_Driver::menu_leftorigin(popup)) return false; // submenu: parent is a popup
+  if (!parent_top || Fl_Window_Driver::menu_parent() != parent_top) return false;
+  struct wld_window *pxid = fl_wl_xid(parent_top);
+  if (!pxid) return false;
+  int ox = 0, oy = 0;
+  // Same translation that process_menu_or_tooltip() applies when it positions
+  // the popup, so both use the same origin.
+  if (pxid->kind == Fl_Wayland_Window_Driver::DECORATED && pxid->frame &&
+      !parent_top->fullscreen_active()) {
+    libdecor_frame_translate_coordinate(pxid->frame, 0, 0, &ox, &oy);
+  }
+  *psx = sx + ox - it->second.first;
+  *psy = sy + oy - it->second.second;
+  return true;
+}
+
+
 void Fl_Wayland_Window_Driver::hide() {
+  popup_origins.erase(pWindow);
   if (pWindow == Fl_Screen_Driver::transient_scale_parent) {
     // Delete also the running transient scale window
     // because the transient is a popup and MUST be deleted
@@ -1283,6 +1318,7 @@ static void popup_configure(void *data, struct xdg_popup *xdg_popup, int32_t x, 
   struct win_positioner *win_pos = (struct win_positioner *)data;
   struct wld_window *window = win_pos->window;
 //printf("popup_configure %p asked:%dx%d got:%dx%d\n",window->fl_win, win_pos->x,win_pos->y, x,y);
+  popup_origins[window->fl_win] = std::make_pair((int)x, (int)y);
   Fl_Window_Driver::driver(window->fl_win)->wait_for_expose_value = 0;
   int HH;
   Fl_Window_Driver::menu_parent(&HH);
