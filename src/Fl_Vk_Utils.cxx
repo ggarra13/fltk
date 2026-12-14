@@ -199,12 +199,12 @@ FL_EXPORT void transitionImageLayout(
   if (oldLayout == VK_IMAGE_LAYOUT_UNDEFINED &&
       newLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL)
   {
-    // Transitioning from undefined to transfer destination
-    // Useful for initial data uploads
-    srcAccessMask = 0; // No prior access
-    dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; // Will be written by transfer
-    sourceStage = VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT; // Can happen very early
-    destinationStage = VK_PIPELINE_STAGE_TRANSFER_BIT; // Transfer stage writes
+    srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                    VK_ACCESS_TRANSFER_WRITE_BIT;
+    dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    sourceStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                  VK_PIPELINE_STAGE_TRANSFER_BIT;
+    destinationStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
   }
   else if (oldLayout == VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL &&
            newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
@@ -261,18 +261,37 @@ FL_EXPORT void transitionImageLayout(
     sourceStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
     destinationStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
   }
+  else if (oldLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL &&
+           newLayout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL)
+  {
+    srcAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    sourceStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+    destinationStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+  }
+  else if (oldLayout == VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL &&
+           newLayout == VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL)
+  {
+    srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    dstAccessMask = VK_ACCESS_SHADER_READ_BIT;
+    sourceStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    destinationStage = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT;
+  }
+  else if (oldLayout == VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL &&
+           newLayout == VK_IMAGE_LAYOUT_PRESENT_SRC_KHR)
+  {
+    // Blit/copy into the swapchain image must finish before presenting.
+    // Visibility to the presentation engine comes from the signal semaphore.
+    srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    dstAccessMask = 0;
+    sourceStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    destinationStage = VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT;
+  }
   else {
-    // Handle other transitions or assert/log an error
-    // For simplicity, we'll use a generic barrier that might be overly strong
-    // and potentially hurt performance if not precise.
-    // A robust implementation would cover all expected transitions.
-    srcAccessMask = 0; // Fallback: assume no specific prior access needed to complete
-    dstAccessMask = 0; // Fallback: assume no specific future access needs to wait
+    srcAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
     sourceStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
     destinationStage = VK_PIPELINE_STAGE_ALL_COMMANDS_BIT;
-    // You might want to add specific handling for common layouts like
-    // VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, etc.
-    // Example: if oldLayout is DEPTH_STENCIL, aspectMask should be VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT
   }
 
   set_image_layout(cmd,
