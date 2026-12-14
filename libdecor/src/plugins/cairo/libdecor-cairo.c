@@ -1647,8 +1647,17 @@ draw_border_component(struct libdecor_frame_cairo *frame_cairo,
 static void
 draw_border(struct libdecor_frame_cairo *frame_cairo)
 {
-	draw_border_component(frame_cairo, &frame_cairo->shadow);
+	/*
+	 * shadow_showing must be set *before* drawing: draw_border_component()
+	 * calls set_component_input_region(), which does nothing unless
+	 * shadow_showing is true.  Setting it afterwards left the shadow, which is
+	 * stacked above the content surface, with its default input region (the
+	 * whole surface) after the first draw.  The shadow then swallowed all
+	 * pointer/tablet input over the content until a later redraw (window state
+	 * change, output scale change, or a wl_pointer enter on the frame).
+	 */
 	frame_cairo->shadow_showing = true;
+	draw_border_component(frame_cairo, &frame_cairo->shadow);
 }
 
 static void

@@ -1432,8 +1432,17 @@ draw_border_component(struct libdecor_frame_gtk *frame_gtk,
 static void
 draw_border(struct libdecor_frame_gtk *frame_gtk)
 {
-	draw_border_component(frame_gtk, &frame_gtk->shadow, SHADOW);
+	/*
+	 * shadow_showing must be set *before* drawing: draw_border_component()
+	 * calls set_component_input_region(), which does nothing unless
+	 * shadow_showing is true.  Setting it afterwards left the shadow, which is
+	 * stacked above the content surface, with its default input region (the
+	 * whole surface) after the first draw.  The shadow then swallowed all
+	 * pointer/tablet input over the content until a later redraw (window state
+	 * change, output scale change, or a wl_pointer enter on the frame).
+	 */
 	frame_gtk->shadow_showing = true;
+	draw_border_component(frame_gtk, &frame_gtk->shadow, SHADOW);
 }
 
 static void
