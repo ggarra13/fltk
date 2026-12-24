@@ -115,23 +115,43 @@ int Fl_Wayland_Vk_Window_Driver::mode_(int m, const int *a) {
   mode(m | FL_DOUBLE);
   return 1;
 }
+void Fl_Wayland_Vk_Window_Driver::frame_done(void *data, struct wl_callback *cb, uint32_t) {
+  auto *d = static_cast<Fl_Wayland_Vk_Window_Driver*>(data);
+  wl_callback_destroy(cb);
+  struct wld_window *window = fl_wl_xid(d->pWindow);
+  if (window) window->frame_cb = NULL;
+  if (d->m_frame_skipped) {
+    d->m_frame_skipped = false;
+    d->pWindow->redraw();   // draw the latest size
+  }
+}
 
 void Fl_Wayland_Vk_Window_Driver::swap_buffers() {
-  // like issue #967, but on Vulkan see #1292  -- this solves it
-  if (pWindow->m_surface != VK_NULL_HANDLE)
-  {
-    if (pWindow->parent()) {
-      struct wld_window* window = fl_wl_xid(pWindow);
-      if (window->frame_cb || !window->wl_surface) return;
+  if (pWindow->m_surface == VK_NULL_HANDLE || !pWindow->parent()) return;
+  struct wld_window *window = fl_wl_xid(pWindow);
+  if (!window || !window->wl_surface || window->frame_cb) return;
 
-      // Force only if totally off-screen
-      if (wl_list_empty(&window->outputs)) {
-        window->frame_cb = wl_surface_frame(window->wl_surface);
-        wl_callback_add_listener(window->frame_cb, Fl_Wayland_Graphics_Driver::p_surface_frame_listener, window);
-        wl_display_flush(fl_wl_display());
-      }
-    }
+  //
+  // \@note: \@bug: GNOME 51's Mutter has issues when changing the size of the
+  //                vulkan window programatically and the window is fullscreen.
+  //                This works around it.
+  //
+  bool fullscreen_drag = Fl::pushed() && pWindow->top_window()->fullscreen_active();
+  bool offscreen = wl_list_empty(&window->outputs);
+  if (!fullscreen_drag && !offscreen) return;   // no throttling, no extra redraw
+
+  static const struct wl_callback_listener listener = { frame_done };
+  window->frame_cb = wl_surface_frame(window->wl_surface);
+  wl_callback_add_listener(window->frame_cb, &listener, this);
+}
+
+int Fl_Wayland_Vk_Window_Driver::flush_begin() {
+  struct wld_window *window = fl_wl_xid(pWindow);
+  if (window && window->frame_cb) {
+    m_frame_skipped = true;
+    return 1;
   }
+  return 0;
 }
 
 // ---------------------------------------------------------------------------
@@ -241,16 +261,6 @@ std::vector<const char*> Fl_Wayland_Vk_Window_Driver::get_instance_extensions() 
   out.push_back("VK_KHR_surface");
   out.push_back(VK_KHR_WAYLAND_SURFACE_EXTENSION_NAME);
   return out;
-}
-
-
-int Fl_Wayland_Vk_Window_Driver::flush_begin() {
-  struct wld_window* window = fl_wl_xid(pWindow);
-  if (window && window->frame_cb && window->fl_win)
-  {
-    return 1;  // we have a callback, skip this frame
-  }
-  return 0;
 }
 
 // ---------------------------------------------------------------------------
