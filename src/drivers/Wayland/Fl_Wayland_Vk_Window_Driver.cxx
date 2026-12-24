@@ -131,10 +131,18 @@ void Fl_Wayland_Vk_Window_Driver::swap_buffers() {
   struct wld_window *window = fl_wl_xid(pWindow);
   if (!window || !window->wl_surface || window->frame_cb) return;
 
+  //
+  // \@note: \@bug: GNOME 51's Mutter has issues when changing the size of the
+  //                vulkan window programatically and the window is fullscreen.
+  //                This works around it.
+  //
+  bool fullscreen_drag = Fl::pushed() && pWindow->top_window()->fullscreen_active();
+  bool offscreen = wl_list_empty(&window->outputs);
+  if (!fullscreen_drag && !offscreen) return;   // no throttling, no extra redraw
+
   static const struct wl_callback_listener listener = { frame_done };
   window->frame_cb = wl_surface_frame(window->wl_surface);
   wl_callback_add_listener(window->frame_cb, &listener, this);
-  // vkQueuePresentKHR, called next, commits the surface
 }
 
 int Fl_Wayland_Vk_Window_Driver::flush_begin() {
