@@ -891,7 +891,7 @@ void Fl_Vk_Window::flush() {
     }
   }
 
-  if (pVkWindowDriver->flush_begin() && !m_swapchain_needs_recreation)
+  if (pVkWindowDriver->flush_begin())
   {
     if (m_debugSync) {
       fprintf(stderr, "%s pVkWindowDriver->flush_begin failed "

@@ -25,6 +25,7 @@
 
 class Fl_Wayland_Vk_Window_Driver : public Fl_Vk_Window_Driver {
   static int explicit_sync;
+  bool m_frame_skipped = false;
   int m_current_wld_scale;
   friend Fl_Vk_Window_Driver *Fl_Vk_Window_Driver::newVkWindowDriver(Fl_Vk_Window *);
   Fl_Wayland_Vk_Window_Driver(Fl_Vk_Window *win);
@@ -45,6 +46,7 @@ class Fl_Wayland_Vk_Window_Driver : public Fl_Vk_Window_Driver {
 #endif
   std::vector<const char*> get_instance_extensions() FL_OVERRIDE;
   void create_surface() FL_OVERRIDE;
+  static void frame_done(void *data, struct wl_callback *cb, uint32_t time);
 };
 
 #endif // HAVE_VK
