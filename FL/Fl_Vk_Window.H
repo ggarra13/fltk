@@ -53,7 +53,7 @@ struct Fl_Vk_SwapchainBuffer {
             extent = { 0, 0 };
         }
 
-    void destroy(VkDevice& device, VmaAllocator allocator = VK_NULL_HANDLE)
+    void destroy(VkDevice& device, VmaAllocator allocator)
         {
             if (framebuffer != VK_NULL_HANDLE)
             {

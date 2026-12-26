@@ -255,7 +255,7 @@ void Fl_Vk_Window_Driver::prepare_buffers() {
   // Destroy old buffers
   for (auto& buffer : pWindow->m_buffers)
   {
-      buffer.destroy(pWindow->device());
+      buffer.destroy(pWindow->device(), pWindow->m_allocator);
   }
   pWindow->m_buffers.clear();
 
