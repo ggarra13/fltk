@@ -241,14 +241,21 @@ static inline void checkdouble() {
 struct wl_display *Fl_Wayland_Screen_Driver::wl_display = NULL;
 
 
+// Origin of a subwindow as currently used by the compositor (Fl_Wayland_Window_Driver.cxx)
+extern void fl_wayland_subwindow_origin(Fl_Window *win, int *x, int *y);
+
 static Fl_Window *event_coords_from_surface(struct wl_surface *surface,
                                        wl_fixed_t surface_x, wl_fixed_t surface_y) {
   Fl_Window *win = Fl_Wayland_Window_Driver::surface_to_window(surface);
   if (!win) return NULL;
   int delta_x = 0, delta_y = 0;
   while (win->parent()) {
-    delta_x += win->x();
-    delta_y += win->y();
+    // Surface coordinates are relative to the origin the compositor uses for
+    // the subwindow, which lags behind win->x()/y() while a move is unacknowledged.
+    int ox, oy;
+    fl_wayland_subwindow_origin(win, &ox, &oy);
+    delta_x += ox;
+    delta_y += oy;
     win = win->window();
   }
   float f = Fl::screen_scale(win->screen_num());
@@ -695,7 +702,6 @@ struct key_repeat_data_t {
 
 static double key_repeat_delay = 0.5; // sec
 static double key_repeat_interval = 0.05;  // sec
-
 
 static void key_repeat_timer_cb(key_repeat_data_t *key_repeat_data) {
   if (*key_repeat_data->key_repeat_window && last_keydown_serial == key_repeat_data->serial &&
@@ -1229,7 +1235,7 @@ static void output_done(void *data, struct wl_output *wl_output)
   while (xp) { // all mapped windows
     struct wld_window *win = (struct wld_window*)xp->xid;
     Fl_Window *W = win->fl_win;
-    if (win->buffer || W->as_gl_window()) {
+    if (win->buffer || W->as_gl_window() || W->as_vk_window()) {
       if (W->as_gl_window()) {
         if (!win->fractional_gui_scale) wl_surface_set_buffer_scale(win->wl_surface, output->wld_scale);
         Fl_Window_Driver::driver(W)->is_a_rescale(true);

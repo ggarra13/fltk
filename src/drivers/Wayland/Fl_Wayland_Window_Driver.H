@@ -51,6 +51,7 @@ class Fl_Wayland_Plugin;
 class Fl_Wayland_Window_Driver : public Fl_Window_Driver
 {
   friend class Fl_Wayland_Gl_Window_Driver;
+  friend class Fl_Wayland_Vk_Window_Driver;
 private:
   struct Fl_Wayland_Screen_Driver::icon_data *icon_;
   void set_icons_();
