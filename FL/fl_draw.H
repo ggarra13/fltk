@@ -215,7 +215,7 @@ inline void fl_point(int x, int y) {
   \image html  fl_line_style.png "fl_line_style() styles"
   \image latex fl_line_style.png "fl_line_style() styles" width=12cm
 
-  \param[in] style A bitmask which is a bitwise-OR of \ref LineStyles "Line Styles",
+  \param[in] style A bitmask which is a bitwise-OR of \ref Fl_Line_Style "Line Styles",
     a cap style, and a join style. If you don't specify a dash type you
     will get a solid line. If you don't specify a cap or join type
     you will get a system-defined default of whatever value is fastest.
@@ -252,12 +252,12 @@ inline void fl_line_style(int style, int width = 0, char *dashes = 0) {
   fl_graphics_driver->line_style(style, width, dashes);
 }
 
-/// \anchor LineStyles
+/// Defines FLTK Line Style Attributes.
 ///
 ///  \image html  fl_line_style.png "fl_line_style() styles"
 ///  \image latex fl_line_style.png "fl_line_style() styles" width=12cm
 ///
-enum {
+enum Fl_Line_Style {
   FL_SOLID      = 0,      ///< line style: solid line
   FL_DASH       = 1,      ///< line style: 75% dashed line
   FL_DOT        = 2,      ///< line style: 50% pixel dotted
@@ -1044,7 +1044,7 @@ FL_EXPORT void fl_measure(const char *str, int &x, int &y, int draw_symbols = 1)
  \param[in] x,y,w,h bounding box
  \param[in] align label and image alignment in bounding box
  \param[in] img pointer to image
- \param[in] draw_symbols if true, interprete leading and trailing '\@sym'
+ \param[in] draw_symbols if true, interpret leading and trailing '\@sym'
             as graphical symbols
  \param[in] spacing spacing between text and image
  */
@@ -1062,7 +1062,7 @@ FL_EXPORT void fl_draw(const char *str, int x, int y, int w, int h,
  \param[in] align label and image alignment in bounding box
  \param[in] callthis pointer to text drawing function
  \param[in] img pointer to image
- \param[in] draw_symbols if true, interprete leading and trailing '\@sym'
+ \param[in] draw_symbols if true, interpret leading and trailing '\@sym'
  as graphical symbols
  \param[in] spacing spacing between text and image
  */

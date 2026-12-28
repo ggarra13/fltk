@@ -378,3 +378,21 @@
  */
 
 #cmakedefine01 HAVE_PRIMARY_SELECTION
+
+/*
+ * Can we use the "Fractional-scale" and "Viewporter" Wayland protocols?
+ */
+
+#cmakedefine01 HAVE_WP_FRACTIONAL_SCALE
+
+/*
+ * Can we use the "System bell" Wayland protocol?
+ */
+
+#cmakedefine01 HAVE_XDG_SYSTEM_BELL
+
+/*
+ * Can we use the "XDG toplevel icon" Wayland protocol?
+ */
+
+#cmakedefine01 HAVE_XDG_TOPLEVEL_ICON

@@ -239,7 +239,7 @@ inline void fl_insert_object(Fl_Widget* o, Fl_Widget* b) {b->parent()->insert(*o
 inline Fl_Window* FL_ObjWin(Fl_Widget* o) {return o->window();}
 
 ////////////////////////////////////////////////////////////////
-// things that appered in the demos a lot that I don't emulate, but
+// things that appeared in the demos a lot that I don't emulate, but
 // I did not want to edit out of all the demos...
 
 inline int fl_get_border_width() {return 3;}
@@ -491,7 +491,7 @@ forms_constructor(Fl_Round_Button, fl_add_round3dbutton)
 forms_constructor(Fl_Check_Button, fl_add_checkbutton)
 
 inline Fl_Widget* fl_add_bitmapbutton(int t,int x,int y,int w,int h,const char* l) {
-    Fl_Widget* o = fl_add_button((uchar)t,x,y,w,h,l); 
+    Fl_Widget* o = fl_add_button((uchar)t,x,y,w,h,l);
     return o;
 }
 
@@ -500,7 +500,7 @@ inline void fl_set_bitmapbutton_data(Fl_Widget *o, int a, int b, uchar *c) {
 }
 
 inline Fl_Widget* fl_add_pixmapbutton(int t,int x,int y,int w,int h,const char* l) {
-    Fl_Widget* o = fl_add_button((uchar)t,x,y,w,h,l); 
+    Fl_Widget* o = fl_add_button((uchar)t,x,y,w,h,l);
     return o;
 }
 

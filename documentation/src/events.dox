@@ -247,7 +247,7 @@ or which one has the focus.
 
 Since version 1.4, FLTK has 3 default global shortcuts (\c Ctrl/+/-/0/
  [\c Cmd/+/-/0/ under macOS]) that change the value of the GUI scaling
-factor. \c Ctrl+ zooms-in all app windows of the focussed display
+factor. \c Ctrl+ zooms-in all app windows of the focused display
 (all displays under macOS);
 \c Ctrl- zooms-out these windows; \c Ctrl 0 restores the initial value of the
 scaling factor. If any window of the display is fullscreen or maximized,
@@ -364,7 +364,7 @@ replaced by the 3 bytes "%XY" where XY are the byte's hexadecimal value.
 The \ref fl_decode_uri() function can be used to transform in-place
 the received string into a proper UTF-8 string. On these platforms,
 strings corresponding to dropped files are further prepended
-by <tt>file://</tt> (or other prefixes such as <tt>computer://</tt>).
+by <tt>%file://</tt> (or other prefixes such as <tt>computer://</tt>).
 - Other X11 situations put all dropped filenames in a single line, separated by
 spaces.
 - On non-X11 platforms, including Wayland, files dropped are received one

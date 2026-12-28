@@ -53,6 +53,8 @@ class Fl_Wayland_Window_Driver : public Fl_Window_Driver
   friend class Fl_Wayland_Gl_Window_Driver;
   friend class Fl_Wayland_Vk_Window_Driver;
 private:
+  struct Fl_Wayland_Screen_Driver::icon_data *icon_;
+  void set_icons_();
   struct shape_data_type {
     int lw_; ///<  width of shape image
     int lh_; ///<  height of shape image
@@ -126,6 +128,7 @@ public:
   void size_range() override;
   void iconize() override;
   void decoration_sizes(int *top, int *left,  int *right, int *bottom) override;
+  void icons(const Fl_RGB_Image *icons[], int count) override;
   // --- window cursor stuff
   int set_cursor(Fl_Cursor) override;
   int set_cursor(const Fl_RGB_Image*, int, int) override;
@@ -145,6 +148,8 @@ public:
   static Fl_Window *previous_floatingtitle; // to support floating menuwindow w/ title
   void allow_expand_outside_parent() override { can_expand_outside_parent_ = true; }
   float pixels_per_unit() override;
+  float drawing_scale_factor(int &d);
+  int calc_buffer_size(int &pixel_w, int &pixel_h);
 };
 
 
@@ -166,6 +171,11 @@ struct wld_window {
 #if HAVE_XDG_DIALOG
   struct xdg_dialog_v1 *xdg_dialog;
 #endif
+#if HAVE_WP_FRACTIONAL_SCALE
+  struct wp_fractional_scale_v1 *fractional_scale;
+  struct wp_viewport *viewport;
+#endif
+  float fractional_gui_scale; // Wayland scale factor when using fractional scale, 0 if not using it
   enum Fl_Wayland_Window_Driver::kind kind;
   int configured_width;
   int configured_height;

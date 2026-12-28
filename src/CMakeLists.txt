@@ -352,12 +352,12 @@ elseif(FLTK_USE_WAYLAND)
 
   if(UNIX AND FLTK_USE_WAYLAND)
     if(FLTK_HAVE_PEN_SUPPORT)
-	    list(APPEND DRIVER_FILES
-	      drivers/Wayland/Fl_Wayland_Pen_Driver.cxx
-	    )
-	    list(APPEND DRIVER_HEADER_FILES
-	      drivers/Wayland/Fl_Wayland_Pen_Driver.H
-	    )
+            list(APPEND DRIVER_FILES
+              drivers/Wayland/Fl_Wayland_Pen_Driver.cxx
+            )
+            list(APPEND DRIVER_HEADER_FILES
+              drivers/Wayland/Fl_Wayland_Pen_Driver.H
+            )
     endif(FLTK_HAVE_PEN_SUPPORT)
   endif(UNIX AND FLTK_USE_WAYLAND)
 
@@ -985,6 +985,56 @@ if(UNIX AND FLTK_USE_WAYLAND)
     list(APPEND STATIC_FILES "primary-selection-protocol.c")
     list(APPEND SHARED_FILES "primary-selection-protocol.c")
   endif()
+
+  if(HAVE_WP_FRACTIONAL_SCALE)
+    set(INFILE ${PROTOCOLS}/staging/fractional-scale/fractional-scale-v1.xml)
+    add_custom_command(
+      OUTPUT fractional-scale-protocol.c fractional-scale-client-protocol.h
+      COMMAND wayland-scanner private-code  ${INFILE} fractional-scale-protocol.c
+      COMMAND wayland-scanner client-header ${INFILE} fractional-scale-client-protocol.h
+      DEPENDS ${INFILE}
+      VERBATIM
+    )
+    list(APPEND STATIC_FILES "fractional-scale-protocol.c")
+    list(APPEND SHARED_FILES "fractional-scale-protocol.c")
+
+    set(INFILE ${PROTOCOLS}/stable/viewporter/viewporter.xml)
+    add_custom_command(
+      OUTPUT viewporter-protocol.c viewporter-client-protocol.h
+      COMMAND wayland-scanner private-code  ${INFILE} viewporter-protocol.c
+      COMMAND wayland-scanner client-header ${INFILE} viewporter-client-protocol.h
+      DEPENDS ${INFILE}
+      VERBATIM
+    )
+    list(APPEND STATIC_FILES "viewporter-protocol.c")
+    list(APPEND SHARED_FILES "viewporter-protocol.c")
+  endif(HAVE_WP_FRACTIONAL_SCALE)
+
+  if(HAVE_XDG_SYSTEM_BELL)
+    set(INFILE ${PROTOCOLS}/staging/xdg-system-bell/xdg-system-bell-v1.xml)
+    add_custom_command(
+      OUTPUT xdg-system-bell-protocol.c xdg-system-bell-client-protocol.h
+      COMMAND wayland-scanner private-code  ${INFILE} xdg-system-bell-protocol.c
+      COMMAND wayland-scanner client-header ${INFILE} xdg-system-bell-client-protocol.h
+      DEPENDS ${INFILE}
+      VERBATIM
+    )
+    list(APPEND STATIC_FILES "xdg-system-bell-protocol.c")
+    list(APPEND SHARED_FILES "xdg-system-bell-protocol.c")
+  endif(HAVE_XDG_SYSTEM_BELL)
+
+  if(HAVE_XDG_TOPLEVEL_ICON)
+    set(INFILE ${PROTOCOLS}/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml)
+    add_custom_command(
+      OUTPUT xdg-toplevel-icon-protocol.c xdg-toplevel-icon-client-protocol.h
+      COMMAND wayland-scanner private-code  ${INFILE} xdg-toplevel-icon-protocol.c
+      COMMAND wayland-scanner client-header ${INFILE} xdg-toplevel-icon-client-protocol.h
+      DEPENDS ${INFILE}
+      VERBATIM
+    )
+    list(APPEND STATIC_FILES "xdg-toplevel-icon-protocol.c")
+    list(APPEND SHARED_FILES "xdg-toplevel-icon-protocol.c")
+  endif(HAVE_XDG_TOPLEVEL_ICON)
 
   if(STOP_REQUIRED)
     message(FATAL_ERROR "*** Terminating: one or more required file(s) were not found. ***")

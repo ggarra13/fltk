@@ -268,7 +268,7 @@ void Application::run_batch(const std::string& filename)
     proj.strings_file_name = args.strings_filename;
   }
   if (args.mergeback_mode > 0) {
-    // ANALYSE = 0, INTERACTIVE, APPLY, APPLY_IF_SAFE
+    // ANALYZE = 0, INTERACTIVE, APPLY, APPLY_IF_SAFE
     // -mb=info
     proj::Mergeback::Task task = proj::Mergeback::Task::INFO;
     // -mb=ask
@@ -1142,7 +1142,7 @@ void Application::flush_text_widgets() {
 
 /**
  Position the given window window based on entries in the app preferences.
- Customisable by user; feature can be switched off.
+ Customizable by user; feature can be switched off.
  The window is not shown or hidden by this function, but a value is returned
  to indicate the state to the caller.
  \param[in] w position this window
@@ -1273,7 +1273,7 @@ void Application::init_scheme() {
  Return true if output needs to go to the console, false if show dialog boxes.
 
  On Windows, output is decided at compile time, and either `fluid` or
- `fluid-cmd` is geerated. On macOS and Linux, the output is decided at run time,
+ `fluid-cmd` is generated. On macOS and Linux, the output is decided at run time,
  based on the command line options, see `batch_mode'.
 
  \return true if we are using stdout/stderr

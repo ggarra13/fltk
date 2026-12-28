@@ -226,7 +226,7 @@ else() # use system libpng and zlib
   # Note: we do not check for <libpng/png.h> explicitly.
   # This is assumed to exist if we have PNG_FOUND and don't find <png.h>
 
-  # FIXME - Force search by unsetting the chache variable. Maybe use
+  # FIXME - Force search by unsetting the cache variable. Maybe use
   # FIXME - another cache variable to check for option changes?
   # unset(HAVE_PNG_H CACHE) # force search
 
@@ -341,6 +341,26 @@ if(UNIX AND NOT EMSCRIPTEN)
     else()
        set(HAVE_PRIMARY_SELECTION 0)
     endif()
+    if(EXISTS ${PROTOCOLS}/staging/fractional-scale/fractional-scale-v1.xml AND
+       EXISTS ${PROTOCOLS}/stable/viewporter/viewporter.xml)
+      set(HAVE_WP_FRACTIONAL_SCALE 1)
+      message(STATUS "Found dev files for Wayland protocols 'Fractional scale' and 'Viewporter'")
+    else()
+       set(HAVE_WP_FRACTIONAL_SCALE 0)
+    endif()
+    if(EXISTS ${PROTOCOLS}/staging/xdg-system-bell/xdg-system-bell-v1.xml)
+      set(HAVE_XDG_SYSTEM_BELL 1)
+      message(STATUS "Found dev files for Wayland protocol 'System bell'")
+    else()
+       set(HAVE_XDG_SYSTEM_BELL 0)
+    endif()
+    if(EXISTS ${PROTOCOLS}/staging/xdg-toplevel-icon/xdg-toplevel-icon-v1.xml)
+      set(HAVE_XDG_TOPLEVEL_ICON 1)
+      message(STATUS "Found dev files for Wayland protocol 'XDG toplevel icon'")
+    else()
+       set(HAVE_XDG_TOPLEVEL_ICON 0)
+    endif()
+
     if(FLTK_BACKEND_X11)
       include(FindX11)
     endif()
