@@ -46,6 +46,8 @@
 #include <FL/Fl_Image_Surface.H>
 #include <FL/Fl_Menu_Button.H>
 #include <string.h>
+#include <map>
+#include <deque>
 #include <math.h> // for ceil()
 #include <sys/types.h> // for pid_t
 #include <unistd.h> // for getpid()
@@ -72,6 +74,12 @@ std::map<struct wl_surface*, struct wld_window*> Fl_Wayland_Window_Driver::title
 Window fl_window = 0;
 #endif
 
+#if FLTK_HAVE_PEN_SUPPORT
+extern void fl_wayland_tablet_cursor_changed(Fl_Window *win);
+extern void fl_wayland_tablet_frame_destroyed(struct libdecor_frame *frame);
+#endif
+
+static void origin_track_forget(struct wld_window *w); // see Fl_Wayland_Window_Driver::resize()
 
 struct wld_window *Fl_Wayland_Window_Driver::wld_window = NULL;
 bool Fl_Wayland_Window_Driver::new_popup = false; // to support tall menu buttons
@@ -428,6 +436,15 @@ void Fl_Wayland_Window_Driver::flush() {
     }
     return;
   }
+  if (pWindow->as_vk_window()) {
+    int W = pWindow->w();
+    int H = pWindow->h();
+    float scale = fl_graphics_driver->scale();
+    Fl_Wayland_Window_Driver::in_flush_ = true;
+    Fl_Window_Driver::flush();
+    Fl_Wayland_Window_Driver::in_flush_ = false;
+    return;
+  }
   struct wld_window *window = fl_wl_xid(pWindow);
   if (!window || !window->configured_width) return;
 
@@ -489,7 +506,42 @@ static void titlebar_surface_map_erase(struct wld_window *xid) {
 }
 
 
+// Real position of each menu popup, as reported by the compositor in
+// popup_configure(): relative to the parent window's geometry, in surface units.
+// FLTK's own Fl_Window::x()/y() of a popup are only a logical position (a tall
+// popup is slid by the compositor), so input that arrives in the *parent's*
+// surface space cannot be hit-tested against them directly.
+static std::map<Fl_Window*, std::pair<int, int> > popup_origins;
+
+// Express a position given in the surface space of `parent_top` (the top-level
+// window that owns the open menu) in the surface space of `popup`.
+// Used by the tablet driver: the compositor keeps a tablet tool focused on the
+// window below a newly opened popup until the tool's next motion, and for as
+// long as its tip stays down.
+bool fl_wayland_popup_coords_from_parent(Fl_Window *popup, Fl_Window *parent_top,
+                                         double sx, double sy,
+                                         double *psx, double *psy) {
+  auto it = popup_origins.find(popup);
+  if (it == popup_origins.end()) return false;           // not configured yet
+  if (Fl_Window_Driver::menu_leftorigin(popup)) return false; // submenu: parent is a popup
+  if (!parent_top || Fl_Window_Driver::menu_parent() != parent_top) return false;
+  struct wld_window *pxid = fl_wl_xid(parent_top);
+  if (!pxid) return false;
+  int ox = 0, oy = 0;
+  // Same translation that process_menu_or_tooltip() applies when it positions
+  // the popup, so both use the same origin.
+  if (pxid->kind == Fl_Wayland_Window_Driver::DECORATED && pxid->frame &&
+      !parent_top->fullscreen_active()) {
+    libdecor_frame_translate_coordinate(pxid->frame, 0, 0, &ox, &oy);
+  }
+  *psx = sx + ox - it->second.first;
+  *psy = sy + oy - it->second.second;
+  return true;
+}
+
+
 void Fl_Wayland_Window_Driver::hide() {
+  popup_origins.erase(pWindow);
   if (pWindow == Fl_Screen_Driver::transient_scale_parent) {
     // Delete also the running transient scale window
     // because the transient is a popup and MUST be deleted
@@ -519,6 +571,11 @@ void Fl_Wayland_Window_Driver::hide() {
 #endif
     if (wld_win->kind == DECORATED) {
       titlebar_surface_map_erase(wld_win);
+#if FLTK_HAVE_PEN_SUPPORT
+      // libdecor_frame_unref() destroys the decoration (titlebar/border/shadow)
+      // surfaces; a tablet tool may still be focused on one of them.
+      fl_wayland_tablet_frame_destroyed(wld_win->frame);
+#endif
       libdecor_frame_unref(wld_win->frame);
       wld_win->frame = NULL;
       wld_win->xdg_surface = NULL;
@@ -566,6 +623,7 @@ void Fl_Wayland_Window_Driver::hide() {
       Fl_Wayland_Window_Driver::wld_window = NULL;
     }
     if (wld_win->frame_cb) wl_callback_destroy(wld_win->frame_cb); // useful for GL subwins
+    origin_track_forget(wld_win);
     free(wld_win);
   }
   delete ip;
@@ -1287,6 +1345,7 @@ static void popup_configure(void *data, struct xdg_popup *xdg_popup, int32_t x, 
   struct win_positioner *win_pos = (struct win_positioner *)data;
   struct wld_window *window = win_pos->window;
 //printf("popup_configure %p asked:%dx%d got:%dx%d\n",window->fl_win, win_pos->x,win_pos->y, x,y);
+  popup_origins[window->fl_win] = std::make_pair((int)x, (int)y);
   Fl_Window_Driver::driver(window->fl_win)->wait_for_expose_value = 0;
   int HH;
   Fl_Window_Driver::menu_parent(&HH);
@@ -1709,12 +1768,15 @@ void Fl_Wayland_Window_Driver::makeWindow()
     // the state of the parent surface is applied."
     new_window->configured_width = pWindow->w();
     new_window->configured_height = pWindow->h();
-    if (!pWindow->as_gl_window())  {
+    if (!pWindow->as_gl_window() && !pWindow->as_vk_window())  {
+      parent->fl_win->wait_for_expose();
       wl_surface_commit(parent->wl_surface);
     }
     wait_for_expose_value = 0;
     pWindow->border(0);
     checkSubwindowFrame(); // make sure subwindow doesn't leak outside parent
+    // \@note: \@bug: NOT on FLTK main branch.  Must keep for fixing bug #1307
+    if (can_expand_outside_parent_) parent->covered = true;
   } else { // a window without decoration
     new_window->kind = UNFRAMED;
     new_window->xdg_surface = xdg_wm_base_get_xdg_surface(scr_driver->xdg_wm_base,
@@ -1848,11 +1910,23 @@ int Fl_Wayland_Window_Driver::set_cursor(Fl_Cursor c) {
       xid->custom_cursor = NULL;
     }
     current_cursor_ = c;
+#if FLTK_HAVE_PEN_SUPPORT
+    fl_wayland_tablet_cursor_changed(pWindow);
+#endif
     if (c == FL_CURSOR_NONE) return 0;
     Fl_Wayland_Screen_Driver::do_set_cursor(scr_driver->seat, NULL, c);
     return 1;
   }
 #endif // HAVE_CURSOR_SHAPE
+  if (c == FL_CURSOR_NONE) {
+    if (xid->custom_cursor) {
+      delete_cursor(xid->custom_cursor);
+      xid->custom_cursor = NULL;
+    }
+    current_cursor_ = c;
+    fl_wayland_tablet_cursor_changed(pWindow);
+    return 0;
+  }
   if (!scr_driver->seat->cursor_theme) return 1;
   // Cursor names are the files of directory /usr/share/icons/XXXX/cursors/
   // where XXXX is the name of the current 'cursor theme'.
@@ -1902,6 +1976,9 @@ int Fl_Wayland_Window_Driver::set_cursor(Fl_Cursor c) {
   }
   current_cursor_ = c;
   scr_driver->set_cursor();
+#if FLTK_HAVE_PEN_SUPPORT
+  fl_wayland_tablet_cursor_changed(pWindow);
+#endif
   return 1;
 }
 
@@ -2096,6 +2173,82 @@ static bool mouse_driven_resize(Fl_Window *win) {
   }
   return false;
 }
+// true if grp contains a Vulkan window at any depth (through plain groups too)
+static bool hosts_vk_window(Fl_Group *grp) {
+  for (int i = 0; i < grp->children(); i++) {
+    Fl_Widget *c = grp->child(i);
+    if (c->as_window() && c->as_window()->as_vk_window()) return true;
+    if (Fl_Group *g = c->as_group()) {
+      if (hosts_vk_window(g)) return true;
+    }
+  }
+  return false;
+}
+
+// ---------------------------------------------------------------------------
+// Origin of a moved subwindow, as the *compositor* sees it.
+//
+// wl_subsurface_set_position() takes effect only when the parent surface is
+// committed, whereas Fl_Window::x()/y() change at once.  Pointer and tablet
+// events carry surface-local coordinates computed by the compositor with the
+// origin it uses when it generates the event, so events received between the
+// move and the compositor's acknowledgement must be converted with the *old*
+// origin.  Using x()/y() there makes e_x_root jump by the last displacement,
+// which a drag loop such as "new_pos = pos_at_push + (root - root_at_push)"
+// feeds back into the next move (undamped oscillation).
+//
+// After each committed move a wl_display_sync() is queued.  Events received
+// before its "done" were generated with the previous origin.
+// ---------------------------------------------------------------------------
+namespace {
+struct origin_ack_t { struct wl_callback *cb; int x, y; };
+struct origin_track_t {
+  int x, y;                          // origin used by the compositor (valid while pending is not empty)
+  std::deque<origin_ack_t> pending;  // position changes sent, not yet acknowledged
+};
+}
+static std::map<struct wld_window*, origin_track_t> origin_tracks;
+
+static void origin_sync_done(void *data, struct wl_callback *cb, uint32_t) {
+  wl_callback_destroy(cb);
+  std::map<struct wld_window*, origin_track_t>::iterator it =
+    origin_tracks.find((struct wld_window*)data);
+  if (it == origin_tracks.end() || it->second.pending.empty()) return;
+  origin_track_t &t = it->second;
+  t.x = t.pending.front().x;
+  t.y = t.pending.front().y;
+  t.pending.pop_front();
+  if (t.pending.empty()) origin_tracks.erase(it); // compositor and FLTK agree again
+}
+
+static const struct wl_callback_listener origin_sync_listener = { origin_sync_done };
+
+static void origin_track_move(struct wld_window *w, int old_x, int old_y, int new_x, int new_y) {
+  origin_track_t &t = origin_tracks[w];
+  if (t.pending.empty()) { t.x = old_x; t.y = old_y; }
+  struct wl_callback *cb = wl_display_sync(fl_wl_display());
+  wl_callback_add_listener(cb, &origin_sync_listener, w);
+  origin_ack_t ack = { cb, new_x, new_y };
+  t.pending.push_back(ack);
+}
+
+static void origin_track_forget(struct wld_window *w) {
+  std::map<struct wld_window*, origin_track_t>::iterator it = origin_tracks.find(w);
+  if (it == origin_tracks.end()) return;
+  for (size_t i = 0; i < it->second.pending.size(); i++)
+    wl_callback_destroy(it->second.pending[i].cb);
+  origin_tracks.erase(it);
+}
+
+// Origin (relative to its parent, in FLTK units) that the compositor currently
+// uses for subwindow win. Equals win->x(), win->y() unless a move is unacknowledged.
+void fl_wayland_subwindow_origin(Fl_Window *win, int *x, int *y) {
+  struct wld_window *w = fl_wl_xid(win);
+  std::map<struct wld_window*, origin_track_t>::iterator it =
+    w ? origin_tracks.find(w) : origin_tracks.end();
+  if (it != origin_tracks.end()) { *x = it->second.x; *y = it->second.y; }
+  else { *x = win->x(); *y = win->y(); }
+}
 
 
 void Fl_Wayland_Window_Driver::resize(int X, int Y, int W, int H) {
@@ -2110,6 +2263,7 @@ void Fl_Wayland_Window_Driver::resize(int X, int Y, int W, int H) {
   if (fl_win && fl_win->kind == DECORATED && !xdg_toplevel()) {
     pWindow->wait_for_expose();
   }
+  const int old_x = x(), old_y = y(); // origin before this call
   int is_a_move = (X != x() || Y != y());
   bool true_rescale = Fl_Window::is_a_rescale();
   float f = fl_win ? Fl::screen_scale(pWindow->screen_num()) : 1;
@@ -2129,8 +2283,8 @@ void Fl_Wayland_Window_Driver::resize(int X, int Y, int W, int H) {
   }
   Fl_Window *parent = this->parent() ? pWindow->window() : NULL;
   struct wld_window *parent_xid = parent ? fl_wl_xid(parent) : NULL;
-//printf("resize[%p] %dx%d is_a_resize=%d is_a_move=%d depth=%d parent_xid->frame_cb=%p\n", pWindow,W,H,is_a_resize,is_a_move,depth, (parent_xid?parent_xid->frame_cb:0) );
-  if (depth == 1 && fl_win && parent_xid && parent_xid->frame_cb && can_expand_outside_parent_) {
+  // printf("resize[%p] %dx%d is_a_resize=%d is_a_move=%d depth=%d parent_xid->frame_cb=%p\n", pWindow,W,H,is_a_resize,is_a_move,depth, (parent_xid?parent_xid->frame_cb:0) );
+  if (depth == 1 && fl_win && parent_xid && parent_xid->frame_cb && can_expand_outside_parent_ && !hosts_vk_window(parent)) {
     // When moving or resizing a subwindow independently from its parent while the parent window
     // is being redrawn, the processing depends on whether the moved/resize window
     // is a draggable-subwindow. For a draggable subwindow having can_expand_outside_parent_ != 0,
@@ -2195,7 +2349,7 @@ void Fl_Wayland_Window_Driver::resize(int X, int Y, int W, int H) {
 #endif
     } else if (fl_win->kind == SUBWINDOW && fl_win->subsurface) { // a subwindow
       wl_subsurface_set_position(fl_win->subsurface, X * f, Y * f);
-      if (!pWindow->as_gl_window()) Fl_Wayland_Graphics_Driver::buffer_release(fl_win);
+      if (!pWindow->as_gl_window() && !pWindow->as_vk_window()) Fl_Wayland_Graphics_Driver::buffer_release(fl_win);
       fl_win->configured_width = W;
       fl_win->configured_height = H;
 #if HAVE_WP_FRACTIONAL_SCALE
@@ -2204,7 +2358,7 @@ void Fl_Wayland_Window_Driver::resize(int X, int Y, int W, int H) {
       }
 #endif
     } else if (fl_win->xdg_surface) { // a window without border
-      if (!pWindow->as_gl_window()) Fl_Wayland_Graphics_Driver::buffer_release(fl_win);
+      if (!pWindow->as_gl_window() && !pWindow->as_vk_window()) Fl_Wayland_Graphics_Driver::buffer_release(fl_win);
       fl_win->configured_width = W;
       fl_win->configured_height = H;
       W = W * f + .5f; H = H * f + .5f;
@@ -2248,6 +2402,9 @@ void Fl_Wayland_Window_Driver::resize(int X, int Y, int W, int H) {
         wl_surface_commit(parent_xid->wl_surface);
       }
     }
+    // a move was committed above: remember which origin the compositor still uses
+    if (is_a_move && fl_win->subsurface && (depth > 1 || parent_xid->buffer))
+      origin_track_move(fl_win, old_x, old_y, X, Y);
     checkSubwindowFrame(); // make sure subwindow doesn't leak outside parent
   }
   depth--;
