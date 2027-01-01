@@ -3230,7 +3230,7 @@ void Fl_Cocoa_Window_Driver::fullscreen_screens(bool on_off) {
 
 void Fl_Cocoa_Window_Driver::use_border() {
   if (!shown() || pWindow->parent()) return;
-  if (pWindow->fullscreen_active() || pWindow->maximize_active()) {
+  if (pWindow->fullscreen_active()) {
     // prevent changing border while window is fullscreen or maximized
     static bool active = false;
     if (!active) {
