@@ -3231,7 +3231,7 @@ void Fl_Cocoa_Window_Driver::fullscreen_screens(bool on_off) {
 void Fl_Cocoa_Window_Driver::use_border() {
   if (!shown() || pWindow->parent()) return;
   if (pWindow->fullscreen_active()) {
-    // prevent changing border while window is fullscreen or maximized
+    // prevent changing border while window is fullscreen
     static bool active = false;
     if (!active) {
       active = true;
@@ -3241,7 +3241,22 @@ void Fl_Cocoa_Window_Driver::use_border() {
     }
     return;
   }
-  [fl_xid(pWindow) setStyleMask:calc_win_style(pWindow)]; // 10.6
+  NSWindow *nswin = fl_xid(pWindow);
+  NSRect frame = [nswin frame]; // outer frame before the style change
+  [nswin setStyleMask:calc_win_style(pWindow)]; // 10.6
+  // keep the outer frame, so that the title bar takes its room from the content
+  [nswin setFrame:frame display:NO];
+  // synchronize FLTK's size and widget layout with the new content area
+  NSRect content = [nswin contentRectForFrameRect:[nswin frame]];
+  // AppKit may leave the content view covering the title bar, so size it explicitly
+  [[nswin contentView] setFrame:NSMakeRect(0, 0, content.size.width, content.size.height)];
+  float s = Fl::screen_driver()->scale(screen_num());
+  int X, Y;
+  CocoatoFLTK(pWindow, X, Y);
+  view_resized(1);
+  pWindow->resize(X, Y, (int)lround(content.size.width/s),
+                  (int)lround(content.size.height/s));
+  view_resized(0);
   if (border()) restore_window_title_and_icon(pWindow, icon_image);
   pWindow->redraw();
 }
